@@ -457,6 +457,7 @@ create index if not exists idx_notifications_user on public.notifications(user_i
 do $$
 declare
   t text;
+  trg_name text;
 begin
   foreach t in array array[
     'profiles','fitness_goals','user_preferences','custom_foods','meals',
@@ -466,8 +467,14 @@ begin
     'shopping_lists','shopping_items'
   ]
   loop
-    execute format('drop trigger if exists trg_%I_updated_at on public.%I', t, t);
-    execute format('create trigger trg_%I_updated_at before update on public.%I for each row execute function public.set_updated_at()', t, t);
+    trg_name := format('trg_%s_updated_at', t);
+    if not exists (
+      select 1 from pg_trigger
+      where tgname = trg_name
+        and tgrelid = format('public.%I', t)::regclass
+    ) then
+      execute format('create trigger %I before update on public.%I for each row execute function public.set_updated_at()', trg_name, t);
+    end if;
   end loop;
 end $$;
 
@@ -498,10 +505,18 @@ begin
 end;
 $$;
 
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute function public.handle_new_user();
+do $$
+begin
+  if not exists (
+    select 1 from pg_trigger
+    where tgname = 'on_auth_user_created'
+      and tgrelid = 'auth.users'::regclass
+  ) then
+    create trigger on_auth_user_created
+      after insert on auth.users
+      for each row execute function public.handle_new_user();
+  end if;
+end $$;
 
 -- Enable Row Level Security on all tables
 alter table public.profiles enable row level security;
