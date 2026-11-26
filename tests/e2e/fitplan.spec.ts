@@ -1,0 +1,265 @@
+import { expect, test } from "@playwright/test";
+
+// Minimal 1x1 PNG buffer for photo upload testing
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64"
+);
+
+test.describe("FITPLAN full-stack user journeys", () => {
+  test("Today dashboard, meal logging, nutrition calculation, edit & delete", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Today", exact: true })
+    ).toBeVisible();
+
+    const keepV4 = page.getByRole("button", { name: /Keep V4 Plan/i });
+    if (await keepV4.isVisible()) {
+      await keepV4.click();
+    }
+
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Meal/i }).click();
+
+    await page.getByLabel("Select food item").selectOption("soraa-soya-powder");
+    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "Save meal" }).click();
+
+    await expect(page.getByText(/Soraa soya powder/i).first()).toBeVisible();
+    await expect(page.getByText(/243/).first()).toBeVisible();
+
+    await page.getByRole("button", { name: /Duplicate Soraa/i }).first().click();
+    await expect(page.getByText(/486/).first()).toBeVisible();
+    await page.getByRole("button", { name: /Delete Soraa/i }).first().click();
+    await expect(page.getByText(/243/).first()).toBeVisible();
+    // Verify recent food chip shows up in + Meal
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Meal/i }).click();
+    await expect(
+      page.getByRole("button", { name: /\+ Soraa soya powder/i })
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+  });
+
+  test("Onboarding wizard calculates BMR/TDEE estimates and applies custom targets", async ({
+    page,
+  }) => {
+    await page.goto("/onboarding");
+    await expect(
+      page.getByRole("heading", { name: /Personalize FITPLAN/i })
+    ).toBeVisible();
+
+    await page.getByPlaceholder("Your name").fill("Tamer");
+    await page.getByRole("button", { name: /Continue to Schedule/i }).click();
+    await page.getByRole("button", { name: /Review Targets/i }).click();
+    await expect(page.getByText(/Estimated BMR/i)).toBeVisible();
+    await expect(page.getByText(/Estimated TDEE/i)).toBeVisible();
+
+    await page.getByRole("button", { name: /Save & Start FITPLAN/i }).click();
+    await expect(page).toHaveURL("/");
+  });
+
+  test("Active workout mode persists across page reload and records PRs", async ({
+    page,
+  }) => {
+    await page.goto("/workout");
+    await expect(
+      page.getByRole("heading", { name: "Workout", exact: true })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Exercise Library" }).click();
+    await page.getByPlaceholder(/Search exercises/i).fill("Leg press");
+    await expect(page.getByText("Leg press").first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Weekly Plan" }).click();
+    await page.getByRole("tab", { name: "Mon" }).click();
+    await page.getByRole("button", { name: /Start Active Mode/i }).click();
+    await expect(page).toHaveURL(/\/workout\/active/);
+
+    const weightInput = page.locator('input[aria-label$="set 1 weight"]').first();
+    await weightInput.fill("70");
+    await page.locator('button[aria-label="Complete set 1"]').first().click();
+
+    await page.reload();
+    await expect(
+      page.locator('input[aria-label$="set 1 weight"]').first()
+    ).toHaveValue("70");
+
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByText("Workout Saved")).toBeVisible();
+
+    await page.goto("/workout");
+    await page.getByRole("button", { name: "Strength Stats" }).click();
+    await expect(page.getByText(/70 kg/i).first()).toBeVisible();
+
+    // Verify quick log (+ Workout) auto-suggests previous weight (70 kg)
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Workout/i }).click();
+    await page
+      .getByLabel("Exercise library picker")
+      .selectOption("Machine chest press");
+    await expect(page.getByLabel("Set 1 weight")).toHaveValue("70");
+    await expect(page.getByText(/Suggested from previous/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+
+    // Verify starting Active Mode again pre-fills previous weight (70 kg)
+    await page.getByRole("button", { name: "Weekly Plan" }).click();
+    await page.getByRole("tab", { name: "Mon" }).click();
+    await page.getByRole("button", { name: /Start Active Mode/i }).click();
+    await expect(
+      page.locator('input[aria-label$="set 1 weight"]').first()
+    ).toHaveValue("70");
+  });
+
+  test("Water, cross-midnight sleep, weight, body measurement, progress photo, calendar & reports", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    await page.getByRole("button", { name: "+500ml" }).click();
+    await expect(page.getByText(/500 \/ 3,000 ml/i)).toBeVisible();
+
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Sleep/i }).click();
+    const timeInputs = page.locator('input[type="time"]');
+    await timeInputs.nth(0).fill("23:30");
+    await timeInputs.nth(1).fill("07:00");
+    await expect(page.getByText("7.5 h")).toBeVisible();
+    await page.getByRole("button", { name: "Save sleep" }).click();
+    await expect(page.getByText("7.5 h").first()).toBeVisible();
+
+    // Log weight & body measurement
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Weight/i }).click();
+    await page.getByRole("button", { name: "Save weight" }).click();
+
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Body Measurement/i }).click();
+    await page.getByLabel(/Waist/i).fill("98.5");
+    await page.getByRole("button", { name: "Save measurements" }).click();
+
+    // Upload progress photo
+    await page.getByTestId("quick-fab").click();
+    await page.getByRole("menuitem", { name: /Progress Photo/i }).click();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "progress.png",
+      mimeType: "image/png",
+      buffer: TINY_PNG,
+    });
+    await page.getByRole("button", { name: "Save progress photo" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByText(/Progress photo saved/i)).toBeVisible();
+
+    await page.goto("/progress");
+    await expect(page.getByText(/Waist 98.5 cm/i)).toBeVisible();
+    await expect(
+      page.locator('img[alt*="Front progress photo"]')
+    ).toBeVisible();
+
+    await page.goto("/calendar");
+    await expect(page.getByText(/500 ml water/i)).toBeVisible();
+    await expect(page.getByText(/7.5 h/i).first()).toBeVisible();
+
+    await page.goto("/reports");
+    await expect(page.getByRole("heading", { name: "Reports" })).toBeVisible();
+
+    await page.goto("/shopping");
+    await expect(page.getByText(/Estimated weekly total/i)).toBeVisible();
+  });
+
+  test("Theme switching, V4 backup import, offline logging, and PWA endpoints", async ({
+    page,
+    request,
+  }) => {
+    const manifestRes = await request.get("/manifest.webmanifest");
+    expect(manifestRes.status()).toBe(200);
+    const swRes = await request.get("/sw.js");
+    expect(swRes.status()).toBe(200);
+    const healthRes = await request.get("/api/health");
+    expect(healthRes.status()).toBe(200);
+
+    await page.goto("/profile");
+    await page.getByRole("button", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    // Import V4 JSON backup
+    const v4Backup = JSON.stringify({
+      soy: 50,
+      targets: { cal: 2400, protein: 190, carbs: 240, fat: 70, goal: 94 },
+      entries: [
+        {
+          id: "imp-1",
+          type: "meal",
+          date: "2026-11-26",
+          time: "12:00",
+          name: "Imported Shiro & Injera",
+          cal: 620,
+          protein: 24,
+        },
+      ],
+      logs: [{ date: "2026-11-26", weight: 100.5 }],
+    });
+
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "fitplan-v4.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(v4Backup, "utf8"),
+    });
+    await expect(page.getByText(/backup imported/i)).toBeVisible();
+
+    // Offline test
+    await page.context().setOffline(true);
+    await page.goto("/");
+    await page.getByRole("button", { name: "+250ml" }).click();
+    await expect(page.getByText(/250 \/ 3,000 ml/i)).toBeVisible();
+    await page.context().setOffline(false);
+  });
+
+  test("Auth screens render cleanly", async ({ page }) => {
+    await page.goto("/auth/login");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await page.goto("/auth/signup");
+    await expect(
+      page.getByRole("heading", { name: "Create account" })
+    ).toBeVisible();
+    await page.goto("/auth/forgot-password");
+    await expect(
+      page.getByRole("heading", { name: "Reset password" })
+    ).toBeVisible();
+  });
+
+  test("Responsive layouts have zero horizontal overflow across mobile and desktop widths in light and dark modes", async ({
+    page,
+  }) => {
+    const widths = [320, 375, 390, 430, 768, 1024, 1440];
+    const routes = ["/", "/workout", "/nutrition", "/progress", "/profile"];
+
+    for (const theme of ["Light", "Dark"] as const) {
+      await page.goto("/profile");
+      await page.getByRole("button", { name: theme }).click();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        theme.toLowerCase()
+      );
+
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const route of routes) {
+          await page.goto(route);
+          await page.waitForLoadState("networkidle");
+          const overflow = await page.evaluate(
+            () => document.documentElement.scrollWidth > window.innerWidth
+          );
+          expect(
+            overflow,
+            `Horizontal overflow in ${theme} mode at ${width}px on ${route}`
+          ).toBe(false);
+        }
+      }
+    }
+  });
+});

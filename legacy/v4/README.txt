@@ -1,0 +1,9 @@
+FITPLAN V4 — installation and optional private cloud backup
+
+LOCAL: fitness-plan-v4.html is self-contained. Open in a browser that supports HTML files and localStorage. Use Profile > Export JSON regularly. Import replaces your current records; export V2 before changing files if you want to keep existing history. Browser storage is origin/device specific and may be unavailable for local file previews. Photos are compressed and may fill the browser storage quota.
+
+PWA: Upload index.html, manifest.webmanifest, sw.js and both icon files together to a static HTTPS host (e.g. Vercel). Open the site once online, then use the browser Install or Add to Home Screen command. On iPhone use Safari Share > Add to Home Screen. Service worker caches app shell; online video searches and cloud backups require internet.
+
+CLOUD (OPTIONAL, not provisioned): Create your own Supabase project, enable email/password authentication and run supabase-setup.sql once in its SQL editor. Ensure the public.fitplan_backups table is exposed through Data API. Set Site URL to your hosted app for email confirmation. In FITPLAN Profile enter the project URL and publishable key (never use a service-role or secret key), then create an account and confirm email if required. Sign in and explicitly upload or restore the latest snapshot. Sign-in is session-only; uploads replace prior cloud snapshot rather than merging devices. Photos are excluded by default. Do not share credentials or backups. For personal health data consider whether cloud storage is appropriate; this is not an audited medical-record system.
+
+Nutrition values are estimates; Soraa values are from the supplied report. The original four-meal plan remains a sample; custom targets and schedule are for tracking. Exercise links open a search for technique videos rather than curated embedded videos.
