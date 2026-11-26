@@ -46,10 +46,12 @@ describe("Supabase PostgreSQL schema and RLS policy verification", () => {
   });
 
   it("enforces auth.uid() isolation and keeps progress-photos storage private", () => {
-    expect(sql).toContain("using (auth.uid() = id)");
-    expect(sql).toContain("using (auth.uid() = user_id)");
+    expect(sql).toContain("using ((select auth.uid()) = id)");
+    expect(sql).toContain("using ((select auth.uid()) = user_id)");
     expect(sql).toContain("'progress-photos'");
     expect(sql).toContain("false,");
-    expect(sql).toContain("(storage.foldername(name))[1] = auth.uid()::text");
+    expect(sql).toContain(
+      "(storage.foldername(name))[1] = (select auth.uid())::text"
+    );
   });
 });

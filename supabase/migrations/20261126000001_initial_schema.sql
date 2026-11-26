@@ -7,6 +7,7 @@ create extension if not exists "pgcrypto";
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -424,10 +425,21 @@ create table if not exists public.notifications (
   created_at timestamptz not null default now()
 );
 
--- Indexes for fast per-user date queries
+-- Indexes for fast per-user date queries & foreign keys
+create index if not exists idx_custom_foods_user on public.custom_foods(user_id);
 create index if not exists idx_meals_user_date on public.meals(user_id, logged_date);
 create index if not exists idx_meal_items_meal on public.meal_items(meal_id);
+create index if not exists idx_meal_items_user on public.meal_items(user_id);
+create index if not exists idx_meal_presets_user on public.meal_presets(user_id);
+create index if not exists idx_meal_plans_user on public.meal_plans(user_id);
+create index if not exists idx_exercises_user on public.exercises(user_id);
+create index if not exists idx_workout_programs_user on public.workout_programs(user_id);
+create index if not exists idx_workout_days_program on public.workout_days(program_id);
+create index if not exists idx_workout_days_user on public.workout_days(user_id);
+create index if not exists idx_workout_exercises_day on public.workout_exercises(workout_day_id);
+create index if not exists idx_workout_exercises_user on public.workout_exercises(user_id);
 create index if not exists idx_sessions_user_date on public.workout_sessions(user_id, session_date);
+create index if not exists idx_sessions_day on public.workout_sessions(workout_day_id);
 create index if not exists idx_sets_session on public.workout_sets(session_id);
 create index if not exists idx_sets_user_exercise on public.workout_sets(user_id, exercise_name);
 create index if not exists idx_weight_user_date on public.weight_logs(user_id, logged_date);
@@ -435,7 +447,11 @@ create index if not exists idx_meas_user_date on public.body_measurements(user_i
 create index if not exists idx_water_user_date on public.water_logs(user_id, logged_date);
 create index if not exists idx_sleep_user_date on public.sleep_logs(user_id, logged_date);
 create index if not exists idx_steps_user_date on public.step_logs(user_id, logged_date);
+create index if not exists idx_habits_user on public.habits(user_id);
 create index if not exists idx_habit_logs_user_date on public.habit_logs(user_id, logged_date);
+create index if not exists idx_shopping_items_list on public.shopping_items(shopping_list_id);
+create index if not exists idx_shopping_items_user on public.shopping_items(user_id);
+create index if not exists idx_notifications_user on public.notifications(user_id);
 
 -- Updated_at triggers
 do $$
@@ -515,20 +531,50 @@ alter table public.shopping_lists enable row level security;
 alter table public.shopping_items enable row level security;
 alter table public.notifications enable row level security;
 
--- Policies for profiles (id = auth.uid())
-create policy "Users select own profile" on public.profiles for select to authenticated using (auth.uid() = id);
-create policy "Users insert own profile" on public.profiles for insert to authenticated with check (auth.uid() = id);
-create policy "Users update own profile" on public.profiles for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
-create policy "Users delete own profile" on public.profiles for delete to authenticated using (auth.uid() = id);
+-- Explicit Data API grants
+grant select on public.foods, public.exercises to anon, authenticated;
+grant insert, update, delete on public.exercises to authenticated;
+grant select, insert, update, delete on
+  public.profiles,
+  public.fitness_goals,
+  public.user_preferences,
+  public.custom_foods,
+  public.meals,
+  public.meal_items,
+  public.meal_presets,
+  public.meal_plans,
+  public.workout_programs,
+  public.workout_days,
+  public.workout_exercises,
+  public.workout_sessions,
+  public.workout_sets,
+  public.weight_logs,
+  public.body_measurements,
+  public.progress_photos,
+  public.water_logs,
+  public.sleep_logs,
+  public.step_logs,
+  public.habits,
+  public.habit_logs,
+  public.shopping_lists,
+  public.shopping_items,
+  public.notifications
+to authenticated;
+
+-- Policies for profiles (id = (select auth.uid()))
+create policy "Users select own profile" on public.profiles for select to authenticated using ((select auth.uid()) = id);
+create policy "Users insert own profile" on public.profiles for insert to authenticated with check ((select auth.uid()) = id);
+create policy "Users update own profile" on public.profiles for update to authenticated using ((select auth.uid()) = id) with check ((select auth.uid()) = id);
+create policy "Users delete own profile" on public.profiles for delete to authenticated using ((select auth.uid()) = id);
 
 -- Policies for shared food catalog (read-only for users)
 create policy "Authenticated users read food catalog" on public.foods for select to authenticated, anon using (true);
 
 -- Policies for exercises (system exercises readable by all; custom exercises owned by user)
-create policy "Users read system or own exercises" on public.exercises for select to authenticated, anon using (is_system = true or auth.uid() = user_id);
-create policy "Users insert own exercises" on public.exercises for insert to authenticated with check (auth.uid() = user_id and is_system = false);
-create policy "Users update own exercises" on public.exercises for update to authenticated using (auth.uid() = user_id and is_system = false) with check (auth.uid() = user_id and is_system = false);
-create policy "Users delete own exercises" on public.exercises for delete to authenticated using (auth.uid() = user_id and is_system = false);
+create policy "Users read system or own exercises" on public.exercises for select to authenticated, anon using (is_system = true or (select auth.uid()) = user_id);
+create policy "Users insert own exercises" on public.exercises for insert to authenticated with check ((select auth.uid()) = user_id and is_system = false);
+create policy "Users update own exercises" on public.exercises for update to authenticated using ((select auth.uid()) = user_id and is_system = false) with check ((select auth.uid()) = user_id and is_system = false);
+create policy "Users delete own exercises" on public.exercises for delete to authenticated using ((select auth.uid()) = user_id and is_system = false);
 
 -- Policies for all user_id owned tables
 do $$
@@ -544,10 +590,10 @@ begin
     'notifications'
   ]
   loop
-    execute format('create policy "Users select own %1$s" on public.%1$I for select to authenticated using (auth.uid() = user_id)', t);
-    execute format('create policy "Users insert own %1$s" on public.%1$I for insert to authenticated with check (auth.uid() = user_id)', t);
-    execute format('create policy "Users update own %1$s" on public.%1$I for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id)', t);
-    execute format('create policy "Users delete own %1$s" on public.%1$I for delete to authenticated using (auth.uid() = user_id)', t);
+    execute format('create policy "Users select own %1$s" on public.%1$I for select to authenticated using ((select auth.uid()) = user_id)', t);
+    execute format('create policy "Users insert own %1$s" on public.%1$I for insert to authenticated with check ((select auth.uid()) = user_id)', t);
+    execute format('create policy "Users update own %1$s" on public.%1$I for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id)', t);
+    execute format('create policy "Users delete own %1$s" on public.%1$I for delete to authenticated using ((select auth.uid()) = user_id)', t);
   end loop;
 end $$;
 
@@ -565,16 +611,17 @@ on conflict (id) do update set public = false;
 -- Storage RLS: users may only access files under <auth.uid()>/...
 create policy "Users read own progress photos"
   on storage.objects for select to authenticated
-  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 create policy "Users upload own progress photos"
   on storage.objects for insert to authenticated
-  with check (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 create policy "Users update own progress photos"
   on storage.objects for update to authenticated
-  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 create policy "Users delete own progress photos"
   on storage.objects for delete to authenticated
-  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'progress-photos' and (storage.foldername(name))[1] = (select auth.uid())::text);
