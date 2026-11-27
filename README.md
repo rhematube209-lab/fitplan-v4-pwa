@@ -73,9 +73,10 @@ Open [http://localhost:3000](http://localhost:3000).
 ## Supabase Setup Instructions
 
 1. Create a new project in [Supabase](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase Dashboard and run both migration files in order:
+2. Open the **SQL Editor** in your Supabase Dashboard and run all migration files in order:
    - `supabase/migrations/20261126000001_initial_schema.sql` — creates all 26 relational tables, indexes, `updated_at` triggers, auto-profile signup trigger (`handle_new_user`), strict Row Level Security policies (`auth.uid()`), and the private `progress-photos` Storage bucket + folder-scoped Storage policies.
    - `supabase/migrations/20261126000002_seed_catalog.sql` — seeds the Ethiopian & staple food database and exercise library.
+   - `supabase/migrations/20261126000003_harden_handle_new_user.sql` — revokes direct `PUBLIC`/`anon`/`authenticated` Data API `EXECUTE` access on the `handle_new_user()` trigger function.
 3. Under **Authentication → URL Configuration**:
    - Set **Site URL** to your production Vercel URL (`https://your-app.vercel.app`) or `http://localhost:3000` for local testing.
    - Add Redirect URLs:

@@ -16,9 +16,10 @@ The local Git repository is initialized on branch `main` with `.env*`, `.next`, 
 ## 2. Configure Supabase (Database, Auth & Private Storage)
 
 1. Sign in to [Supabase](https://supabase.com/dashboard) and create a new project.
-2. Open **SQL Editor → New Query** and run:
+2. Open **SQL Editor → New Query** and run in order:
    1. `supabase/migrations/20261126000001_initial_schema.sql`
    2. `supabase/migrations/20261126000002_seed_catalog.sql`
+   3. `supabase/migrations/20261126000003_harden_handle_new_user.sql`
 3. Verify in **Database → Tables** that all 26 tables exist with **RLS enabled**, and in **Storage → Buckets** that `progress-photos` is **Private** (`Public: false`).
 4. Open **Project Settings → API Keys** and copy:
    - **Project URL** (`https://<project-ref>.supabase.co`)
