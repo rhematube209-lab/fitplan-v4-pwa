@@ -183,6 +183,9 @@ export interface ExerciseLibraryItem {
   commonMistakes: string[];
   alternatives: string[];
   videoSearchQuery: string;
+  videoUrl?: string;
+  imageUrl?: string;
+  secondaryImageUrl?: string;
   isCustom?: boolean;
 }
 

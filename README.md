@@ -77,6 +77,7 @@ Open [http://localhost:3000](http://localhost:3000).
    - `supabase/migrations/20261126000001_initial_schema.sql` — creates all 26 relational tables, indexes, `updated_at` triggers, auto-profile signup trigger (`handle_new_user`), strict Row Level Security policies (`auth.uid()`), and the private `progress-photos` Storage bucket + folder-scoped Storage policies.
    - `supabase/migrations/20261126000002_seed_catalog.sql` — seeds the Ethiopian & staple food database and exercise library.
    - `supabase/migrations/20261126000003_harden_handle_new_user.sql` — revokes direct `PUBLIC`/`anon`/`authenticated` Data API `EXECUTE` access on the `handle_new_user()` trigger function.
+   - `supabase/migrations/20261206000001_expand_exercise_library.sql` — expands the system exercise library to 122 exercises (10+ per muscle group) with demonstration image paths and verified short video links.
 3. Under **Authentication → URL Configuration**:
    - Set **Site URL** to your production Vercel URL (`https://your-app.vercel.app`) or `http://localhost:3000` for local testing.
    - Add Redirect URLs:

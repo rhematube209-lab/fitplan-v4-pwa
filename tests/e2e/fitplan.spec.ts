@@ -70,8 +70,24 @@ test.describe("FITPLAN full-stack user journeys", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Exercise Library" }).click();
+    await expect(page.getByText(/Showing 122 of 122 exercises/i)).toBeVisible();
+    await page.getByLabel("Filter by muscle group").selectOption("Chest");
+    await expect(page.getByText(/Showing 10 of 122 exercises/i)).toBeVisible();
+    await page.getByLabel("Filter by muscle group").selectOption("All");
+
     await page.getByPlaceholder(/Search exercises/i).fill("Leg press");
     await expect(page.getByText("Leg press").first()).toBeVisible();
+    const legImg = page.locator('img[alt*="Leg press"]').first();
+    await expect(legImg).toBeVisible();
+    expect(
+      await legImg.evaluate((el: HTMLImageElement) => el.naturalWidth)
+    ).toBeGreaterThan(0);
+    const shortVideoLink = page.getByRole("link", { name: /Short Video/i }).first();
+    await expect(shortVideoLink).toHaveAttribute(
+      "href",
+      /^https:\/\/www\.youtube\.com\/shorts\//
+    );
+    await page.getByPlaceholder(/Search exercises/i).fill("");
 
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await page.getByRole("tab", { name: "Mon" }).click();

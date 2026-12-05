@@ -20,6 +20,7 @@ The local Git repository is initialized on branch `main` with `.env*`, `.next`, 
    1. `supabase/migrations/20261126000001_initial_schema.sql`
    2. `supabase/migrations/20261126000002_seed_catalog.sql`
    3. `supabase/migrations/20261126000003_harden_handle_new_user.sql`
+   4. `supabase/migrations/20261206000001_expand_exercise_library.sql`
 3. Verify in **Database → Tables** that all 26 tables exist with **RLS enabled**, and in **Storage → Buckets** that `progress-photos` is **Private** (`Public: false`).
 4. Open **Project Settings → API Keys** and copy:
    - **Project URL** (`https://<project-ref>.supabase.co`)

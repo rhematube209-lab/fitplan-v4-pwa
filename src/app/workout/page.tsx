@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,7 +9,9 @@ import {
   ArrowUp,
   Award,
   Copy,
+  Dumbbell,
   ExternalLink,
+  Eye,
   Pencil,
   Play,
   Plus,
@@ -40,7 +43,16 @@ import { computeStrengthAnalytics } from "@/lib/analytics";
 import { formatWeight, toDisplayWeight } from "@/lib/nutrition";
 import { getDayIndexMonSun } from "@/lib/sleep";
 import { createUid } from "@/lib/utils";
-import type { WorkoutDayRoutine } from "@/types/fitplan";
+import type { ExerciseLibraryItem, WorkoutDayRoutine } from "@/types/fitplan";
+
+function getExerciseVideoHref(ex: ExerciseLibraryItem): string {
+  return (
+    ex.videoUrl ||
+    `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      ex.videoSearchQuery
+    )}`
+  );
+}
 
 export default function WorkoutPage() {
   const router = useRouter();
@@ -85,10 +97,21 @@ export default function WorkoutPage() {
     return () => clearInterval(id);
   }, [deadline, showToast]);
 
-  // Exercise library search & filters
+  // Exercise library search, filters, photo frames & modal preview
   const [exQuery, setExQuery] = useState("");
   const [muscleFilter, setMuscleFilter] = useState("All");
   const [equipFilter, setEquipFilter] = useState("All");
+  const [activeFrameByEx, setActiveFrameByEx] = useState<Record<string, 0 | 1>>({});
+  const [previewExercise, setPreviewExercise] =
+    useState<ExerciseLibraryItem | null>(null);
+
+  const muscleCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ex of allExercises) {
+      counts.set(ex.muscleGroup, (counts.get(ex.muscleGroup) ?? 0) + 1);
+    }
+    return counts;
+  }, [allExercises]);
 
   const muscleGroups = useMemo(
     () => ["All", ...new Set(allExercises.map((e) => e.muscleGroup))],
@@ -107,7 +130,9 @@ export default function WorkoutPage() {
       if (
         q &&
         !e.name.toLowerCase().includes(q) &&
-        !e.muscleGroup.toLowerCase().includes(q)
+        !e.muscleGroup.toLowerCase().includes(q) &&
+        !e.equipment.toLowerCase().includes(q) &&
+        !e.secondaryMuscles.some((m) => m.toLowerCase().includes(q))
       ) {
         return false;
       }
@@ -493,7 +518,7 @@ export default function WorkoutPage() {
       )}
 
       {tab === "library" && (
-        <div className="space-y-3">
+        <div className="space-y-3 min-w-0">
           <Card className="space-y-3">
             <div className="relative">
               <Input
@@ -512,7 +537,11 @@ export default function WorkoutPage() {
               >
                 {muscleGroups.map((m) => (
                   <option key={m} value={m}>
-                    Muscle: {m}
+                    Muscle: {m} (
+                    {m === "All"
+                      ? allExercises.length
+                      : muscleCounts.get(m) ?? 0}
+                    )
                   </option>
                 ))}
               </Select>
@@ -528,53 +557,151 @@ export default function WorkoutPage() {
                 ))}
               </Select>
             </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {muscleGroups.map((m) => {
+                const count =
+                  m === "All" ? allExercises.length : muscleCounts.get(m) ?? 0;
+                const active = muscleFilter === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMuscleFilter(m)}
+                    className={`shrink-0 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                        : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
+                    }`}
+                  >
+                    {m} · {count}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="text-xs text-[var(--fp-muted)]">
-              Showing {filteredExercises.length} exercises
+              Showing {filteredExercises.length} of {allExercises.length}{" "}
+              exercises
             </div>
           </Card>
 
-          {filteredExercises.map((ex) => (
-            <Card key={ex.id} className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="text-sm font-bold">{ex.name}</h3>
-                  <div className="flex flex-wrap gap-1.5 mt-1">
-                    <Badge>{ex.muscleGroup}</Badge>
-                    <Badge variant="muted">{ex.equipment}</Badge>
-                    <Badge variant="muted">{ex.difficulty}</Badge>
+          {filteredExercises.map((ex) => {
+            const frame = activeFrameByEx[ex.id] ?? 0;
+            const currentImg =
+              frame === 1 && ex.secondaryImageUrl
+                ? ex.secondaryImageUrl
+                : ex.imageUrl;
+            const videoHref = getExerciseVideoHref(ex);
+
+            return (
+              <Card key={ex.id} className="space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="w-24 sm:w-28 shrink-0 space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewExercise(ex)}
+                      aria-label={`Preview ${ex.name} form images`}
+                      className="w-full h-20 sm:h-24 rounded-xl overflow-hidden bg-[var(--fp-card2)] border border-[var(--fp-line)] flex items-center justify-center cursor-pointer hover:opacity-95 transition-opacity"
+                    >
+                      {currentImg ? (
+                        <Image
+                          src={currentImg}
+                          alt={`${ex.name} ${frame === 1 ? "finish" : "start"} position`}
+                          width={320}
+                          height={240}
+                          unoptimized
+                          loading="lazy"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Dumbbell className="h-6 w-6 text-[var(--fp-muted)]" />
+                      )}
+                    </button>
+                    {ex.imageUrl && ex.secondaryImageUrl && (
+                      <div className="grid grid-cols-2 gap-1">
+                        {([0, 1] as const).map((idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() =>
+                              setActiveFrameByEx((prev) => ({
+                                ...prev,
+                                [ex.id]: idx,
+                              }))
+                            }
+                            className={`py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${
+                              frame === idx
+                                ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                                : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)]"
+                            }`}
+                          >
+                            {idx === 0 ? "Start" : "End"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-bold leading-snug">
+                        {ex.name}
+                      </h3>
+                      <a
+                        href={videoHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--fp-accent)]/12 text-xs font-semibold text-[var(--fp-accent)] hover:underline shrink-0"
+                      >
+                        <Play className="h-3 w-3 fill-current" />
+                        Short Video
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge>{ex.muscleGroup}</Badge>
+                      <Badge variant="muted">{ex.equipment}</Badge>
+                      <Badge variant="muted">{ex.difficulty}</Badge>
+                    </div>
+
+                    <p className="text-xs text-[var(--fp-text)] leading-relaxed">
+                      {ex.instructions}
+                    </p>
                   </div>
                 </div>
-                <a
-                  href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
-                    ex.videoSearchQuery
-                  )}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--fp-accent)] hover:underline shrink-0"
-                >
-                  Video <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-              <p className="text-xs text-[var(--fp-text)] leading-relaxed">
-                {ex.instructions}
-              </p>
-              {ex.secondaryMuscles.length > 0 && (
-                <div className="text-[11px] text-[var(--fp-muted)]">
-                  <strong>Secondary:</strong> {ex.secondaryMuscles.join(", ")}
+
+                {ex.secondaryMuscles.length > 0 && (
+                  <div className="text-[11px] text-[var(--fp-muted)]">
+                    <strong>Secondary:</strong> {ex.secondaryMuscles.join(", ")}
+                  </div>
+                )}
+                {ex.commonMistakes.length > 0 && (
+                  <div className="text-[11px] text-[var(--fp-muted)]">
+                    <strong>Avoid:</strong> {ex.commonMistakes.join(" · ")}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--fp-line)]">
+                  {ex.alternatives.length > 0 ? (
+                    <div className="text-[11px] text-[var(--fp-muted)] min-w-0">
+                      <strong>Alternatives:</strong>{" "}
+                      {ex.alternatives.join(", ")}
+                    </div>
+                  ) : (
+                    <span />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewExercise(ex)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--fp-text)] hover:text-[var(--fp-accent)] cursor-pointer shrink-0"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> Form photos
+                  </button>
                 </div>
-              )}
-              {ex.commonMistakes.length > 0 && (
-                <div className="text-[11px] text-[var(--fp-muted)]">
-                  <strong>Avoid:</strong> {ex.commonMistakes.join(" · ")}
-                </div>
-              )}
-              {ex.alternatives.length > 0 && (
-                <div className="text-[11px] text-[var(--fp-muted)]">
-                  <strong>Alternatives:</strong> {ex.alternatives.join(", ")}
-                </div>
-              )}
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       )}
 
@@ -877,6 +1004,98 @@ export default function WorkoutPage() {
               >
                 Save routine
               </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Exercise Form & Demonstration Preview Modal */}
+      {previewExercise && (
+        <Dialog
+          open={true}
+          onOpenChange={(open) => !open && setPreviewExercise(null)}
+        >
+          <DialogContent
+            title={previewExercise.name}
+            subtitle={`${previewExercise.muscleGroup} · ${previewExercise.equipment} · ${previewExercise.difficulty}`}
+          >
+            <div className="space-y-3">
+              {(previewExercise.imageUrl || previewExercise.secondaryImageUrl) && (
+                <div className="grid grid-cols-2 gap-2">
+                  {previewExercise.imageUrl && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--fp-muted)]">
+                        Start position
+                      </div>
+                      <Image
+                        src={previewExercise.imageUrl}
+                        alt={`${previewExercise.name} start position`}
+                        width={480}
+                        height={360}
+                        unoptimized
+                        className="w-full aspect-[4/3] object-cover rounded-xl border border-[var(--fp-line)] bg-[var(--fp-card2)]"
+                      />
+                    </div>
+                  )}
+                  {previewExercise.secondaryImageUrl && (
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--fp-muted)]">
+                        End / peak position
+                      </div>
+                      <Image
+                        src={previewExercise.secondaryImageUrl}
+                        alt={`${previewExercise.name} finish position`}
+                        width={480}
+                        height={360}
+                        unoptimized
+                        className="w-full aspect-[4/3] object-cover rounded-xl border border-[var(--fp-line)] bg-[var(--fp-card2)]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="text-xs font-bold">How to perform</div>
+                <p className="text-xs text-[var(--fp-text)] leading-relaxed">
+                  {previewExercise.instructions}
+                </p>
+              </div>
+
+              {previewExercise.secondaryMuscles.length > 0 && (
+                <div className="text-xs text-[var(--fp-muted)]">
+                  <strong>Secondary muscles:</strong>{" "}
+                  {previewExercise.secondaryMuscles.join(", ")}
+                </div>
+              )}
+
+              {previewExercise.commonMistakes.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-xs font-bold">Common mistakes to avoid</div>
+                  <ul className="list-disc pl-4 space-y-0.5 text-xs text-[var(--fp-muted)]">
+                    {previewExercise.commonMistakes.map((m) => (
+                      <li key={m}>{m}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {previewExercise.alternatives.length > 0 && (
+                <div className="text-xs text-[var(--fp-muted)]">
+                  <strong>Alternatives:</strong>{" "}
+                  {previewExercise.alternatives.join(", ")}
+                </div>
+              )}
+
+              <a
+                href={getExerciseVideoHref(previewExercise)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] rounded-xl bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
+              >
+                <Play className="h-4 w-4 fill-current" /> Watch Short Form Video
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
             </div>
           </DialogContent>
         </Dialog>

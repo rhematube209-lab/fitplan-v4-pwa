@@ -16,6 +16,7 @@ function isPublicPath(pathname: string): boolean {
   if (
     pathname.startsWith("/_next") ||
     pathname.startsWith("/icons") ||
+    pathname.startsWith("/exercises") ||
     pathname.startsWith("/api/health") ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/sw.js" ||
