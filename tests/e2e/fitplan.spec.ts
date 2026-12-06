@@ -204,6 +204,8 @@ test.describe("FITPLAN full-stack user journeys", () => {
     await expect(page.getByText(/Progress photo saved/i)).toBeVisible();
 
     await page.goto("/progress");
+    await expect(page.getByText(/Weight trend/i)).toBeVisible();
+    await page.getByRole("tab", { name: "Measurements" }).click();
     await expect(page.getByText(/Waist 98.5 cm/i)).toBeVisible();
     await expect(
       page.locator('img[alt*="Front progress photo"]')

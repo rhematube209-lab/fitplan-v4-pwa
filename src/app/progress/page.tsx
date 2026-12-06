@@ -1,11 +1,20 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Camera, Download, Plus, Ruler, Scale, Trash2 } from "lucide-react";
 import {
+  Camera,
+  Download,
+  Minus,
+  Ruler,
+  Scale,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
+import {
+  Area,
+  AreaChart,
   CartesianGrid,
-  Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -13,10 +22,6 @@ import {
   YAxis,
 } from "recharts";
 import { useFitplan } from "@/components/providers/FitplanProvider";
-import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select } from "@/components/ui/input";
-import { Badge, Progress } from "@/components/ui/progress";
 import { getLocalDateKey } from "@/data/defaults";
 import {
   formatLength,
@@ -29,6 +34,33 @@ import { downloadFile } from "@/lib/utils";
 import type { PhotoAngle } from "@/types/fitplan";
 
 type RangeOption = "7d" | "30d" | "90d" | "all";
+type LogTab = "weight" | "measurements";
+
+const RING_RADIUS = 39;
+const RING_CIRCUMFERENCE = roundTo(2 * Math.PI * RING_RADIUS, 2);
+
+const GUIDANCE_RULES = [
+  {
+    condition: "Losing 0.3–0.6 kg/week",
+    action: "Keep current target",
+    highlight: true,
+  },
+  {
+    condition: "Stable weight, smaller waist",
+    action: "Keep plan (recomposition)",
+    highlight: true,
+  },
+  {
+    condition: "No weight or waist change (3 wks)",
+    action: "Adjust −150 kcal gently",
+    highlight: false,
+  },
+  {
+    condition: "Losing too fast or fatigue",
+    action: "Increase +150–200 kcal",
+    highlight: false,
+  },
+] as const;
 
 export default function ProgressPage() {
   const {
@@ -40,6 +72,7 @@ export default function ProgressPage() {
   } = useFitplan();
 
   const [range, setRange] = useState<RangeOption>("30d");
+  const [logTab, setLogTab] = useState<LogTab>("weight");
   const todayKey = getLocalDateKey();
   const weightUnit = dataset.preferences.weightUnit;
   const lengthUnit = dataset.preferences.lengthUnit;
@@ -80,7 +113,11 @@ export default function ProgressPage() {
   const currentWeight =
     sortedWeights.at(-1)?.weightKg ?? dataset.profile.currentWeightKg;
   const targetWeight = dataset.goals.targetWeightKg;
-  const totalChange = roundTo(currentWeight - startWeight, 1);
+
+  const displayCurrent = toDisplayWeight(currentWeight, weightUnit);
+  const displayStart = toDisplayWeight(startWeight, weightUnit);
+  const displayTarget = toDisplayWeight(targetWeight, weightUnit);
+  const displayChange = roundTo(displayCurrent - displayStart, 1);
 
   const totalGoalDelta = Math.abs(startWeight - targetWeight);
   const achievedDelta =
@@ -91,11 +128,21 @@ export default function ProgressPage() {
     totalGoalDelta > 0
       ? Math.min(100, Math.round((achievedDelta / totalGoalDelta) * 100))
       : 100;
+  const ringOffset = roundTo(RING_CIRCUMFERENCE * (1 - pct / 100), 2);
+
+  const yDomain = useMemo<[number, number]>(() => {
+    const values = [...chartData.map((d) => d.weight), displayTarget];
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const pad = Math.max(1.5, roundTo((max - min) * 0.2, 1));
+    return [Math.floor(min - pad), Math.ceil(max + pad)];
+  }, [chartData, displayTarget]);
+
+  const latestChartPoint = chartData.at(-1) ?? null;
 
   // Photo comparison dates
   const photoDates = useMemo(
-    () =>
-      [...new Set(dataset.progressPhotos.map((p) => p.date))].sort(),
+    () => [...new Set(dataset.progressPhotos.map((p) => p.date))].sort(),
     [dataset.progressPhotos]
   );
   const [compareDateA, setCompareDateA] = useState<string>("");
@@ -107,92 +154,170 @@ export default function ProgressPage() {
     ? compareDateB
     : (photoDates.at(-1) ?? "");
 
+  const DeltaIcon =
+    displayChange < 0 ? TrendingDown : displayChange > 0 ? TrendingUp : Minus;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-tight">Progress</h1>
-          <p className="text-xs text-[var(--fp-muted)]">
-            Body weight, measurements & private transformation photos
-          </p>
+    <div className="space-y-5">
+      {/* 1. Clean Minimal Top Header */}
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-[26px] leading-[32px] font-bold tracking-[-0.015em] text-[var(--fp-text)]">
+            Progress
+          </h1>
         </div>
-        <div className="flex gap-1.5">
-          <Button
-            size="sm"
-            variant="secondary"
+        <div className="flex items-center gap-2 shrink-0 pt-0.5">
+          <button
+            type="button"
             onClick={() => openQuickAction({ type: "measurement" })}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-full bg-[var(--fp-card2)] text-[var(--fp-text)] text-xs font-semibold hover:opacity-90 active:scale-95 transition-all duration-150 cursor-pointer"
           >
-            <Ruler className="h-3.5 w-3.5" /> Measure
-          </Button>
-          <Button size="sm" onClick={() => openQuickAction({ type: "weight" })}>
-            <Scale className="h-3.5 w-3.5" /> Weigh in
-          </Button>
+            <Ruler className="h-4 w-4" />
+            <span>Measure</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openQuickAction({ type: "weight" })}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-[#28763e] text-white text-xs font-semibold shadow-sm hover:bg-[#025d28] active:scale-95 transition-all duration-150 cursor-pointer"
+          >
+            <Scale className="h-4 w-4" />
+            <span>Weigh in</span>
+          </button>
         </div>
-      </div>
+      </header>
 
-      {/* Weight Overview */}
-      <Card accentTop className="space-y-3">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div>
-            <div className="text-[11px] text-[var(--fp-muted)]">Current</div>
-            <div className="text-xl font-bold tabular-nums">
-              {formatWeight(currentWeight, weightUnit)}
+      {/* 2. Hero Telemetry Card (Dark Forest Charcoal #18231d) */}
+      <section className="relative overflow-hidden rounded-3xl bg-[#18231d] text-white p-5 shadow-md border border-white/5">
+        <div className="pointer-events-none absolute -right-12 -top-12 w-44 h-44 rounded-full bg-[#28763e]/25 blur-2xl" />
+        <div className="relative flex items-center justify-between gap-4">
+          <div className="space-y-2 min-w-0">
+            <div className="inline-flex flex-wrap items-center gap-2">
+              <span className="text-[11px] leading-[14px] font-medium uppercase tracking-wider text-[#a9fab4]/80">
+                Current weight
+              </span>
+              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#28763e]/40 border border-[#89d895]/30 text-[#a4f5af] text-[11px] font-medium tabular-nums">
+                <DeltaIcon className="h-3.5 w-3.5" />
+                {displayChange > 0 ? `+${displayChange}` : displayChange}{" "}
+                {weightUnit}
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[40px] leading-none font-bold tracking-tight tabular-nums text-white">
+                {displayCurrent}
+              </span>
+              <span className="text-base text-white/65 font-medium">
+                {weightUnit}
+              </span>
+            </div>
+
+            <p className="text-[13px] leading-[18px] text-white/70 tabular-nums">
+              Goal:{" "}
+              <span className="text-white font-medium">
+                {formatWeight(targetWeight, weightUnit)}
+              </span>
+            </p>
+          </div>
+
+          {/* SVG Circular Radial Progress Ring */}
+          <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
+            <svg
+              aria-label={`${pct}% of weight goal`}
+              className="w-full h-full -rotate-90"
+              viewBox="0 0 96 96"
+            >
+              <circle
+                cx="48"
+                cy="48"
+                fill="none"
+                r={RING_RADIUS}
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="7"
+              />
+              <circle
+                cx="48"
+                cy="48"
+                fill="none"
+                r={RING_RADIUS}
+                stroke="#89d895"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={ringOffset}
+                strokeLinecap="round"
+                strokeWidth="7"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+              <span className="text-[17px] leading-none font-bold text-white tabular-nums">
+                {pct}%
+              </span>
+              <span className="text-[11px] leading-[14px] text-white/65 mt-0.5">
+                of goal
+              </span>
             </div>
           </div>
+        </div>
+
+        {/* 3-Column Mini-Stat Footer */}
+        <div className="relative mt-5 pt-4 border-t border-white/10 grid grid-cols-3 gap-3">
           <div>
-            <div className="text-[11px] text-[var(--fp-muted)]">Starting</div>
-            <div className="text-xl font-bold tabular-nums">
+            <p className="text-[11px] leading-[14px] font-medium text-white/60">
+              Starting
+            </p>
+            <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
               {formatWeight(startWeight, weightUnit)}
-            </div>
+            </p>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--fp-muted)]">Target</div>
-            <div className="text-xl font-bold tabular-nums">
+            <p className="text-[11px] leading-[14px] font-medium text-white/60">
+              Target
+            </p>
+            <p className="text-sm font-semibold text-white tabular-nums mt-0.5">
               {formatWeight(targetWeight, weightUnit)}
-            </div>
+            </p>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--fp-muted)]">
-              Total change
-            </div>
-            <div className="text-xl font-bold tabular-nums text-[var(--fp-accent)]">
-              {totalChange > 0 ? `+${totalChange}` : totalChange} kg
-            </div>
+            <p className="text-[11px] leading-[14px] font-medium text-white/60">
+              7-day avg
+            </p>
+            <p className="text-sm font-semibold text-[#a4f5af] tabular-nums mt-0.5">
+              {weeklyAverageKg != null
+                ? formatWeight(weeklyAverageKg, weightUnit)
+                : "—"}
+            </p>
           </div>
         </div>
+      </section>
 
-        <Progress value={pct} />
-        <div className="flex justify-between text-[11px] text-[var(--fp-muted)]">
-          <span>
-            {weeklyAverageKg != null
-              ? `7-day average: ${formatWeight(weeklyAverageKg, weightUnit)}`
-              : "Log weigh-ins to compute 7-day average"}
-          </span>
-          <span>{pct}% of goal</span>
-        </div>
-      </Card>
-
-      {/* Weight Trend Chart */}
-      <Card>
-        <CardHeader className="mb-2">
-          <CardTitle>Weight trend</CardTitle>
-          <div className="flex gap-1">
-            {(["7d", "30d", "90d", "all"] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase cursor-pointer ${
-                  range === r
-                    ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)]"
-                    : "bg-[var(--fp-card2)] text-[var(--fp-muted)]"
-                }`}
-              >
-                {r}
-              </button>
-            ))}
+      {/* 3. Weight Trend Chart (Airy gradient fill & pill filters) */}
+      <section className="rounded-3xl bg-[var(--fp-card)] p-5 shadow-[var(--fp-shadow)] border border-[var(--fp-line)]/50 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[17px] leading-[22px] font-semibold text-[var(--fp-text)]">
+            Weight trend
+          </h2>
+          <div
+            aria-label="Timeframe filter"
+            role="group"
+            className="inline-flex items-center p-1 rounded-full bg-[var(--fp-card2)]"
+          >
+            {(["7d", "30d", "90d", "all"] as const).map((r) => {
+              const active = range === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold uppercase transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[#28763e] text-white shadow-sm"
+                      : "text-[var(--fp-muted)] hover:text-[var(--fp-text)]"
+                  }`}
+                >
+                  {r}
+                </button>
+              );
+            })}
           </div>
-        </CardHeader>
+        </div>
 
         {chartData.length === 0 ? (
           <div className="py-10 text-center text-xs text-[var(--fp-muted)]">
@@ -200,71 +325,173 @@ export default function ProgressPage() {
             visualize your trend.
           </div>
         ) : (
-          <div className="h-56 w-full">
+          <div className="relative w-full h-52">
+            {latestChartPoint && (
+              <div className="hidden sm:inline-flex items-center absolute right-2 top-1 z-10 bg-[#18231d] text-white px-2.5 py-1 rounded-full shadow-md text-xs font-semibold tabular-nums pointer-events-none">
+                {latestChartPoint.date} · {latestChartPoint.weight} {weightUnit}
+              </div>
+            )}
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--fp-line)" />
-                <XAxis dataKey="date" fontSize={11} />
+              <AreaChart
+                data={chartData}
+                margin={{ top: 18, right: 8, left: -12, bottom: 2 }}
+              >
+                <defs>
+                  <linearGradient
+                    id="weightAreaGrad"
+                    x1="0"
+                    x2="0"
+                    y1="0"
+                    y2="1"
+                  >
+                    <stop
+                      offset="0%"
+                      stopColor="var(--fp-accent)"
+                      stopOpacity={0.22}
+                    />
+                    <stop
+                      offset="100%"
+                      stopColor="var(--fp-accent)"
+                      stopOpacity={0}
+                    />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  vertical={false}
+                  strokeDasharray="3 4"
+                  stroke="var(--fp-line)"
+                />
+                <XAxis
+                  dataKey="date"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: "var(--fp-muted)" }}
+                />
                 <YAxis
-                  domain={["auto", "auto"]}
+                  domain={yDomain}
                   fontSize={11}
                   width={42}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fill: "var(--fp-muted)" }}
                 />
                 <Tooltip
+                  formatter={(value) => [`${value} ${weightUnit}`, "Weight"]}
+                  labelFormatter={(label, payload) =>
+                    payload?.[0]?.payload?.fullDate ?? String(label)
+                  }
                   contentStyle={{
-                    backgroundColor: "var(--fp-card)",
-                    borderColor: "var(--fp-line)",
-                    borderRadius: "12px",
+                    backgroundColor: "#18231d",
+                    borderColor: "rgba(255,255,255,0.12)",
+                    borderRadius: "9999px",
+                    padding: "6px 12px",
                     fontSize: "12px",
-                    color: "var(--fp-text)",
+                    color: "#ffffff",
                   }}
+                  itemStyle={{ color: "#a4f5af", fontWeight: 600 }}
+                  labelStyle={{ color: "#ffffff", fontWeight: 600 }}
                 />
                 <ReferenceLine
-                  y={toDisplayWeight(targetWeight, weightUnit)}
+                  y={displayTarget}
                   stroke="var(--fp-accent)"
-                  strokeDasharray="4 4"
+                  strokeOpacity={0.65}
+                  strokeDasharray="5 4"
+                  strokeWidth={1.5}
+                  label={{
+                    value: `Target ${displayTarget} ${weightUnit}`,
+                    position: "insideBottomRight",
+                    fill: "var(--fp-accent)",
+                    fontSize: 11,
+                    fontWeight: 600,
+                  }}
                 />
-                <Line
+                <Area
                   type="monotone"
                   dataKey="weight"
                   stroke="var(--fp-accent)"
                   strokeWidth={2.5}
-                  dot={{ r: 4, fill: "var(--fp-accent)" }}
+                  fill="url(#weightAreaGrad)"
+                  dot={{ r: 3.5, fill: "var(--fp-accent)", strokeWidth: 0 }}
+                  activeDot={{
+                    r: 5,
+                    fill: "var(--fp-accent)",
+                    stroke: "#ffffff",
+                    strokeWidth: 2,
+                  }}
                 />
-              </LineChart>
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         )}
-      </Card>
+      </section>
 
-      {/* Weight & Body Measurements History */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card>
-          <CardHeader className="mb-2">
-            <CardTitle>Weight history</CardTitle>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-[var(--fp-accent)]"
-              onClick={() => openQuickAction({ type: "weight" })}
+      {/* 4. Logs & Measurements (Segmented Tabbed Card) */}
+      <section className="rounded-3xl bg-[var(--fp-card)] p-5 shadow-[var(--fp-shadow)] border border-[var(--fp-line)]/50 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Progress history type"
+            className="inline-flex items-center p-1 rounded-full bg-[var(--fp-card2)]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logTab === "weight"}
+              onClick={() => setLogTab("weight")}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                logTab === "weight"
+                  ? "bg-[var(--fp-card)] text-[var(--fp-text)] shadow-sm"
+                  : "text-[var(--fp-muted)] hover:text-[var(--fp-text)]"
+              }`}
             >
-              + Add
-            </Button>
-          </CardHeader>
-          {sortedWeights.length === 0 ? (
-            <p className="text-xs text-[var(--fp-muted)]">No weight logs yet.</p>
+              Weight history
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={logTab === "measurements"}
+              onClick={() => setLogTab("measurements")}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                logTab === "measurements"
+                  ? "bg-[var(--fp-card)] text-[var(--fp-text)] shadow-sm"
+                  : "text-[var(--fp-muted)] hover:text-[var(--fp-text)]"
+              }`}
+            >
+              Measurements
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              openQuickAction({
+                type: logTab === "weight" ? "weight" : "measurement",
+              })
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--fp-accent-soft)] text-[var(--fp-accent)] text-xs font-semibold hover:opacity-90 active:scale-95 transition-all cursor-pointer"
+          >
+            <span>+ Add</span>
+          </button>
+        </div>
+
+        {logTab === "weight" ? (
+          sortedWeights.length === 0 ? (
+            <p className="text-[13px] text-[var(--fp-muted)] py-2">
+              No weight logs yet.
+            </p>
           ) : (
-            <div className="divide-y divide-[var(--fp-line)] max-h-64 overflow-y-auto text-xs">
+            <div className="divide-y divide-[var(--fp-card2)] max-h-64 overflow-y-auto">
               {[...sortedWeights].reverse().map((w) => (
                 <div
                   key={w.id}
-                  className="py-2 flex items-center justify-between gap-2"
+                  className="flex items-center justify-between py-2.5 gap-2"
                 >
-                  <div>
-                    <span className="font-bold tabular-nums">
+                  <div className="flex items-baseline gap-3">
+                    <span className="text-sm font-semibold text-[var(--fp-text)] tabular-nums">
                       {formatWeight(w.weightKg, weightUnit)}
                     </span>
-                    <span className="text-[var(--fp-muted)] ml-2">
+                    <span className="text-[13px] text-[var(--fp-muted)] tabular-nums">
                       {w.date}
                     </span>
                   </div>
@@ -272,217 +499,216 @@ export default function ProgressPage() {
                     type="button"
                     aria-label={`Delete weight ${w.date}`}
                     onClick={() => deleteWeightLog(w.id)}
-                    className="p-1.5 text-[var(--fp-danger)] cursor-pointer"
+                    className="p-1.5 rounded-lg text-[var(--fp-muted)] hover:text-[var(--fp-danger)] hover:bg-[var(--fp-card2)] transition-colors cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               ))}
             </div>
-          )}
-        </Card>
-
-        <Card>
-          <CardHeader className="mb-2">
-            <CardTitle>Body measurements</CardTitle>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-[var(--fp-accent)]"
-              onClick={() => openQuickAction({ type: "measurement" })}
-            >
-              + Add
-            </Button>
-          </CardHeader>
-          {dataset.bodyMeasurements.length === 0 ? (
-            <p className="text-xs text-[var(--fp-muted)]">
-              Track waist, chest, arms, shoulders, hips, thighs & optional body
-              fat %.
-            </p>
-          ) : (
-            <div className="divide-y divide-[var(--fp-line)] max-h-64 overflow-y-auto text-xs">
-              {[...dataset.bodyMeasurements]
-                .sort((a, b) => b.date.localeCompare(a.date))
-                .map((bm) => (
-                  <div
-                    key={bm.id}
-                    className="py-2 flex items-start justify-between gap-2"
-                  >
-                    <div className="space-y-0.5">
-                      <div className="font-bold">{bm.date}</div>
-                      <div className="text-[11px] text-[var(--fp-muted)]">
-                        {[
-                          bm.waistCm != null &&
-                            `Waist ${formatLength(bm.waistCm, lengthUnit)}`,
-                          bm.chestCm != null &&
-                            `Chest ${formatLength(bm.chestCm, lengthUnit)}`,
-                          bm.armCm != null &&
-                            `Arms ${formatLength(bm.armCm, lengthUnit)}`,
-                          bm.shouldersCm != null &&
-                            `Shoulders ${formatLength(
-                              bm.shouldersCm,
-                              lengthUnit
-                            )}`,
-                          bm.hipsCm != null &&
-                            `Hips ${formatLength(bm.hipsCm, lengthUnit)}`,
-                          bm.thighCm != null &&
-                            `Thighs ${formatLength(bm.thighCm, lengthUnit)}`,
-                          bm.bodyFatPct != null && `BF ${bm.bodyFatPct}%`,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`Delete measurement ${bm.date}`}
-                      onClick={() => deleteBodyMeasurement(bm.id)}
-                      className="p-1.5 text-[var(--fp-danger)] cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+          )
+        ) : dataset.bodyMeasurements.length === 0 ? (
+          <p className="text-[13px] text-[var(--fp-muted)] py-2">
+            Track waist, chest, arms, shoulders, hips, thighs &amp; optional
+            body fat %.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--fp-card2)] max-h-64 overflow-y-auto">
+            {[...dataset.bodyMeasurements]
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .map((bm) => (
+                <div
+                  key={bm.id}
+                  className="flex items-start justify-between gap-2 py-2.5"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-sm font-semibold text-[var(--fp-text)] tabular-nums">
+                      {bm.date}
+                    </p>
+                    <p className="text-[13px] text-[var(--fp-muted)] tabular-nums leading-relaxed">
+                      {[
+                        bm.waistCm != null &&
+                          `Waist ${formatLength(bm.waistCm, lengthUnit)}`,
+                        bm.chestCm != null &&
+                          `Chest ${formatLength(bm.chestCm, lengthUnit)}`,
+                        bm.armCm != null &&
+                          `Arms ${formatLength(bm.armCm, lengthUnit)}`,
+                        bm.shouldersCm != null &&
+                          `Shoulders ${formatLength(
+                            bm.shouldersCm,
+                            lengthUnit
+                          )}`,
+                        bm.hipsCm != null &&
+                          `Hips ${formatLength(bm.hipsCm, lengthUnit)}`,
+                        bm.thighCm != null &&
+                          `Thighs ${formatLength(bm.thighCm, lengthUnit)}`,
+                        bm.bodyFatPct != null && `BF ${bm.bodyFatPct}%`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
                   </div>
-                ))}
-            </div>
-          )}
-        </Card>
-      </div>
+                  <button
+                    type="button"
+                    aria-label={`Delete measurement ${bm.date}`}
+                    onClick={() => deleteBodyMeasurement(bm.id)}
+                    className="p-1.5 rounded-lg text-[var(--fp-muted)] hover:text-[var(--fp-danger)] hover:bg-[var(--fp-card2)] transition-colors shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
+      </section>
 
-      {/* Private Progress Photos */}
-      <Card className="space-y-3">
-        <CardHeader className="mb-1">
-          <div>
-            <CardTitle>Private Progress Photos</CardTitle>
-            <p className="text-[11px] text-[var(--fp-muted)]">
-              Private only — stored locally and in private user-scoped storage.
+      {/* 5. Private Progress Photos (Comparison Studio) */}
+      <section className="rounded-3xl bg-[var(--fp-card)] p-5 shadow-[var(--fp-shadow)] border border-[var(--fp-line)]/50 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[17px] leading-[22px] font-semibold text-[var(--fp-text)]">
+              Private Progress Photos
+            </h2>
+            <p className="text-[13px] text-[var(--fp-muted)] mt-0.5">
+              Private only — stored locally and in private user-scoped storage
             </p>
           </div>
-          <Button
-            size="sm"
+          <button
+            type="button"
             onClick={() => openQuickAction({ type: "photo" })}
+            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full bg-[#28763e] text-white text-xs font-semibold hover:bg-[#025d28] active:scale-95 transition-all shrink-0 cursor-pointer"
           >
-            <Camera className="h-3.5 w-3.5" /> Add Photo
-          </Button>
-        </CardHeader>
+            <Camera className="h-4 w-4" />
+            <span>Add Photo</span>
+          </button>
+        </div>
 
         {photoDates.length === 0 ? (
-          <p className="text-xs text-[var(--fp-muted)] py-3">
+          <p className="text-[13px] text-[var(--fp-muted)] py-3">
             No progress photos yet. Add Front, Side, and Back photos to compare
             before-and-after changes over time.
           </p>
         ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2.5">
+          <div className="space-y-4">
+            {/* Date Comparison Selectors */}
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[var(--fp-muted)] mb-1">
+                <label
+                  htmlFor="compare-date-a"
+                  className="block text-[11px] font-medium text-[var(--fp-muted)] mb-1"
+                >
                   Before (Date A)
                 </label>
-                <Select
+                <select
+                  id="compare-date-a"
                   value={effectiveA}
                   onChange={(e) => setCompareDateA(e.target.value)}
+                  className="w-full h-10 rounded-xl bg-[var(--fp-card2)] text-[var(--fp-text)] border-0 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--fp-accent)]"
                 >
                   {photoDates.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
                   ))}
-                </Select>
+                </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[var(--fp-muted)] mb-1">
+                <label
+                  htmlFor="compare-date-b"
+                  className="block text-[11px] font-medium text-[var(--fp-muted)] mb-1"
+                >
                   After (Date B)
                 </label>
-                <Select
+                <select
+                  id="compare-date-b"
                   value={effectiveB}
                   onChange={(e) => setCompareDateB(e.target.value)}
+                  className="w-full h-10 rounded-xl bg-[var(--fp-card2)] text-[var(--fp-text)] border-0 px-3 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--fp-accent)]"
                 >
                   {photoDates.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
                   ))}
-                </Select>
+                </select>
               </div>
             </div>
 
             {([effectiveA, effectiveB] as string[])
               .filter((d, idx, arr) => d && (idx === 0 || d !== arr[0]))
-              .map((dateStr) => (
-                <div key={dateStr} className="space-y-2">
-                  <div className="text-xs font-bold text-[var(--fp-accent)]">
+              .map((dateStr, blockIdx) => (
+                <div
+                  key={dateStr}
+                  className={`space-y-2 ${blockIdx > 0 ? "pt-1" : ""}`}
+                >
+                  <p className="text-xs font-semibold text-[var(--fp-accent)] tabular-nums">
                     {dateStr}
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  </p>
+                  <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
                     {(["Front", "Side", "Back"] as PhotoAngle[]).map(
                       (angle) => {
                         const photo = dataset.progressPhotos.find(
                           (p) => p.date === dateStr && p.angle === angle
                         );
-                        return (
+                        return photo?.dataUrl ? (
                           <div
                             key={angle}
-                            className="fp-mini p-2 space-y-1.5 text-center"
+                            className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-[var(--fp-card2)] group"
                           >
-                            <div className="text-[11px] font-semibold text-[var(--fp-muted)]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={photo.dataUrl}
+                              alt={`${angle} progress photo ${dateStr}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/45 backdrop-blur-md text-white text-[11px] font-medium">
                               {angle}
-                            </div>
-                            {photo?.dataUrl ? (
-                              <>
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={photo.dataUrl}
-                                  alt={`${angle} progress photo ${dateStr}`}
-                                  className="w-full aspect-[3/4] object-cover rounded-lg bg-black/10"
-                                />
-                                <div className="flex gap-1">
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    className="flex-1 px-1"
-                                    aria-label={`Download ${angle} photo ${dateStr}`}
-                                    onClick={() => {
-                                      fetch(photo.dataUrl!)
-                                        .then((r) => r.blob())
-                                        .then((b) =>
-                                          downloadFile(
-                                            b,
-                                            `fitplan-${dateStr}-${angle.toLowerCase()}.jpg`
-                                          )
-                                        );
-                                    }}
-                                  >
-                                    <Download className="h-3 w-3" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="flex-1 px-1 text-[var(--fp-danger)]"
-                                    aria-label={`Delete ${angle} photo ${dateStr}`}
-                                    onClick={() =>
-                                      deleteProgressPhoto(photo.id)
-                                    }
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </Button>
-                                </div>
-                              </>
-                            ) : (
+                            </span>
+                            <div className="absolute bottom-2 right-2 flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  openQuickAction({
-                                    type: "photo",
-                                    date: dateStr,
-                                  })
-                                }
-                                className="w-full aspect-[3/4] rounded-lg border border-dashed border-[var(--fp-line)] grid place-items-center text-[11px] text-[var(--fp-muted)] cursor-pointer"
+                                aria-label={`Download ${angle} photo ${dateStr}`}
+                                onClick={() => {
+                                  fetch(photo.dataUrl!)
+                                    .then((r) => r.blob())
+                                    .then((b) =>
+                                      downloadFile(
+                                        b,
+                                        `fitplan-${dateStr}-${angle.toLowerCase()}.jpg`
+                                      )
+                                    );
+                                }}
+                                className="p-1.5 rounded-full bg-white/85 backdrop-blur-md text-[#191c1b] hover:bg-white shadow-sm cursor-pointer"
                               >
-                                <span className="flex flex-col items-center gap-1">
-                                  <Plus className="h-4 w-4" /> Add
-                                </span>
+                                <Download className="h-3.5 w-3.5" />
                               </button>
-                            )}
+                              <button
+                                type="button"
+                                aria-label={`Delete ${angle} photo ${dateStr}`}
+                                onClick={() => deleteProgressPhoto(photo.id)}
+                                className="p-1.5 rounded-full bg-white/85 backdrop-blur-md text-[#ba1a1a] hover:bg-white shadow-sm cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
+                        ) : (
+                          <button
+                            key={angle}
+                            type="button"
+                            onClick={() =>
+                              openQuickAction({
+                                type: "photo",
+                                date: dateStr,
+                              })
+                            }
+                            className="aspect-[3/4] rounded-2xl border border-dashed border-[var(--fp-line)] bg-[var(--fp-card2)]/70 hover:bg-[var(--fp-card2)] flex flex-col items-center justify-center gap-1 text-[var(--fp-muted)] hover:text-[var(--fp-accent)] transition-colors cursor-pointer"
+                          >
+                            <span className="text-sm font-semibold">+ Add</span>
+                            <span className="text-[11px] font-medium">
+                              {angle}
+                            </span>
+                          </button>
                         );
                       }
                     )}
@@ -491,45 +717,46 @@ export default function ProgressPage() {
               ))}
           </div>
         )}
-      </Card>
+      </section>
 
-      {/* 16-week guidance */}
-      <Card>
-        <CardHeader className="mb-2">
-          <CardTitle>16-week guidance & adjustment rules</CardTitle>
-          <Badge variant="muted">Illustrative only</Badge>
-        </CardHeader>
-        <p className="text-xs text-[var(--fp-muted)] mb-2">
-          Aim for steady weekly trends (~0.3–0.6 kg/week for fat loss) and
-          reassess using 2–3 week averages rather than single weigh-ins.
-        </p>
-        <div className="divide-y divide-[var(--fp-line)] text-xs">
-          <div className="py-1.5 flex justify-between">
-            <span className="text-[var(--fp-muted)]">
-              Losing 0.3–0.6 kg/week
-            </span>
-            <span className="font-semibold">Keep current target</span>
-          </div>
-          <div className="py-1.5 flex justify-between">
-            <span className="text-[var(--fp-muted)]">
-              Stable weight, smaller waist
-            </span>
-            <span className="font-semibold">Keep plan (recomposition)</span>
-          </div>
-          <div className="py-1.5 flex justify-between">
-            <span className="text-[var(--fp-muted)]">
-              No weight or waist change (3 wks)
-            </span>
-            <span className="font-semibold">Adjust −150 kcal gently</span>
-          </div>
-          <div className="py-1.5 flex justify-between">
-            <span className="text-[var(--fp-muted)]">
-              Losing too fast or fatigue
-            </span>
-            <span className="font-semibold">Increase +150–200 kcal</span>
-          </div>
+      {/* 6. 16-Week Guidance (Editorial Callout Card with Left-Accent Rules) */}
+      <section className="rounded-3xl bg-[var(--fp-card2)] p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[17px] leading-[22px] font-semibold text-[var(--fp-text)]">
+            16-week guidance &amp; adjustment rules
+          </h2>
+          <span className="px-2.5 py-0.5 rounded-full bg-[var(--fp-card)] text-[11px] font-medium text-[var(--fp-muted)] shrink-0">
+            Illustrative only
+          </span>
         </div>
-      </Card>
+        <p className="text-[13px] leading-[18px] text-[var(--fp-muted)]">
+          Use 2–3 week rolling averages (~0.3–0.6 kg/week fat loss) before
+          adjusting calories.
+        </p>
+        <div className="space-y-2.5">
+          {GUIDANCE_RULES.map((rule) => (
+            <div
+              key={rule.condition}
+              className={`border-l-[3px] pl-3 py-0.5 ${
+                rule.highlight
+                  ? "border-[var(--fp-accent)]"
+                  : "border-[var(--fp-line)]"
+              }`}
+            >
+              <p className="text-sm text-[var(--fp-text)]">{rule.condition}</p>
+              <p
+                className={`text-xs font-semibold mt-0.5 ${
+                  rule.highlight
+                    ? "text-[var(--fp-accent)]"
+                    : "text-[var(--fp-text)]"
+                }`}
+              >
+                {rule.action}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
