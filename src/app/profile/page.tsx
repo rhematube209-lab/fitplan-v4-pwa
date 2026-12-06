@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   Download,
@@ -27,6 +28,7 @@ import {
   fromInputWeight,
   toDisplayWeight,
 } from "@/lib/nutrition";
+import { isOwnerEmail } from "@/lib/owner";
 import { downloadFile } from "@/lib/utils";
 import type {
   FitplanDataset,
@@ -41,6 +43,7 @@ import type {
 } from "@/types/fitplan";
 
 export default function ProfilePage() {
+  const router = useRouter();
   const {
     dataset,
     user,
@@ -144,9 +147,11 @@ export default function ProfilePage() {
               Onboarding Wizard
             </Button>
           </Link>
-          <Button size="sm" variant="outline" onClick={importV4DefaultProgram}>
-            <Sparkles className="h-3.5 w-3.5" /> Load V4 Plan
-          </Button>
+          {(user?.isLocalMode || isOwnerEmail(user?.email)) && (
+            <Button size="sm" variant="outline" onClick={importV4DefaultProgram}>
+              <Sparkles className="h-3.5 w-3.5" /> Load V4 Plan
+            </Button>
+          )}
         </div>
       </div>
 
@@ -316,7 +321,14 @@ export default function ProfilePage() {
             <RefreshCw className="h-4 w-4" /> Sync Now
           </Button>
           {user && !user.isLocalMode ? (
-            <Button variant="outline" onClick={signOut}>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                await signOut();
+                router.push("/auth/login");
+                router.refresh();
+              }}
+            >
               <LogOut className="h-4 w-4" /> Sign Out
             </Button>
           ) : (

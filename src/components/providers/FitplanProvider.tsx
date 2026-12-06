@@ -11,9 +11,11 @@ import React, {
 } from "react";
 import {
   createInitialDataset,
+  createStarterDatasetForUser,
   createV4DefaultGoals,
   createV4DefaultPreferences,
   createV4DefaultProfile,
+  DEFAULT_V4_WORKOUT_PROGRAM,
   getLocalDateKey,
   getWeekMondayKey,
   V4_FOUR_MEAL_SLOTS,
@@ -37,6 +39,7 @@ import {
   saveActiveWorkoutOffline,
   saveOfflineDataset,
 } from "@/lib/offline-db";
+import { isOwnerEmail } from "@/lib/owner";
 import { getLocalTimeHHMM } from "@/lib/sleep";
 import {
   getSupabaseBrowserClient,
@@ -133,8 +136,8 @@ interface FitplanContextValue {
   deleteMealPreset: (id: string) => void;
   upsertCustomFood: (food: FoodItem) => void;
   deleteCustomFood: (id: string) => void;
-  updateMealPlanSlots: (slots: PlannedMealSlot[], scheduleType?: UserPreferences["mealScheduleType"]) => void;
-  saveWorkoutProgram: (program: WorkoutDayRoutine[]) => void;
+  updateMealPlanSlots: (slots: PlannedMealSlot[], scheduleType?: UserPreferences["mealScheduleType"], quiet?: boolean) => void;
+  saveWorkoutProgram: (program: WorkoutDayRoutine[], quiet?: boolean) => void;
   upsertWorkoutSession: (session: Omit<WorkoutSession, "updatedAt" | "totalVolumeKg">) => Promise<void>;
   deleteWorkoutSession: (id: string) => void;
   duplicateWorkoutSession: (id: string, targetDate?: string) => void;
@@ -174,7 +177,7 @@ interface FitplanContextValue {
   }) => void;
   updateShoppingItemPrice: (id: string, priceEtb: number | null) => void;
   deleteShoppingItem: (id: string) => void;
-  regenerateShoppingFromMealPlan: () => void;
+  regenerateShoppingFromMealPlan: (overrideSlots?: PlannedMealSlot[], quiet?: boolean) => void;
   resetShoppingWeek: () => void;
   setSoyGrams: (grams: number) => void;
   importBackupJson: (raw: unknown) => void;
@@ -308,6 +311,7 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
           habitLogsRes,
           workoutDaysRes,
           workoutExercisesRes,
+          mealPlansRes,
         ] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", uid).maybeSingle(),
           supabase.from("fitness_goals").select("*").eq("user_id", uid).maybeSingle(),
@@ -332,6 +336,12 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
             .select("*")
             .eq("user_id", uid)
             .order("sort_order", { ascending: true }),
+          supabase
+            .from("meal_plans")
+            .select("*")
+            .eq("user_id", uid)
+            .eq("is_active", true)
+            .maybeSingle(),
         ]);
 
         const next = structuredClone(currentLocal);
@@ -342,7 +352,7 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
             next.profile = {
               id: uid,
               email: r.email ?? next.profile.email,
-              fullName: r.full_name ?? next.profile.fullName,
+              fullName: r.full_name || next.profile.fullName,
               age: r.age ?? next.profile.age,
               sex: r.sex ?? next.profile.sex,
               heightCm: Number(r.height_cm ?? next.profile.heightCm),
@@ -667,6 +677,10 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
           }));
         }
 
+        if (mealPlansRes.data && Array.isArray(mealPlansRes.data.weekly_plan)) {
+          next.mealPlanSlots = mealPlansRes.data.weekly_plan as PlannedMealSlot[];
+        }
+
         if (habitLogsRes.data) {
           next.habitLogs = mergeByIdAndUpdatedAt(
             next.habitLogs,
@@ -678,6 +692,80 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
               updatedAt: hl.created_at,
             }))
           );
+        }
+
+        // Seed remote starter entities on first cloud sync (habits + owner's FITPLAN V4 plan)
+        const initialSeedEvents: Array<{
+          entity: string;
+          operation: "upsert";
+          recordId: string;
+          payload: unknown;
+        }> = [];
+        if (habitsRes.data && habitsRes.data.length === 0 && next.habits.length > 0) {
+          for (const h of next.habits) {
+            initialSeedEvents.push({
+              entity: "habit",
+              operation: "upsert",
+              recordId: h.id,
+              payload: h,
+            });
+          }
+        }
+        if (
+          isOwnerEmail(next.profile.email) &&
+          (!workoutDaysRes.data || workoutDaysRes.data.length === 0)
+        ) {
+          next.profile.onboardingCompleted = true;
+          next.workoutProgram =
+            next.workoutProgram.length > 0
+              ? next.workoutProgram
+              : structuredClone(DEFAULT_V4_WORKOUT_PROGRAM);
+          next.mealPlanSlots =
+            next.mealPlanSlots.length > 0
+              ? next.mealPlanSlots
+              : V4_TWO_MEAL_SHAKE_SLOTS;
+          initialSeedEvents.push(
+            {
+              entity: "profile",
+              operation: "upsert",
+              recordId: uid,
+              payload: next.profile,
+            },
+            {
+              entity: "goals",
+              operation: "upsert",
+              recordId: uid,
+              payload: next.goals,
+            },
+            {
+              entity: "preferences",
+              operation: "upsert",
+              recordId: uid,
+              payload: next.preferences,
+            },
+            {
+              entity: "workout_program",
+              operation: "upsert",
+              recordId: uid,
+              payload: next.workoutProgram,
+            },
+            {
+              entity: "meal_plan",
+              operation: "upsert",
+              recordId: uid,
+              payload: {
+                title: "FITPLAN V4 Meal Plan",
+                scheduleType: next.preferences.mealScheduleType,
+                slots: next.mealPlanSlots,
+              },
+            }
+          );
+        }
+        if (initialSeedEvents.length > 0) {
+          await Promise.all(
+            initialSeedEvents.map((ev) => enqueueSyncItem(uid, ev))
+          );
+          await flushOutboxToSupabase(supabase, uid);
         }
 
         next.lastSyncedAt = new Date().toISOString();
@@ -701,13 +789,18 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
     async function loadUserPartition(
       uid: string,
       email: string,
-      isLocal: boolean
+      isLocal: boolean,
+      fullName = ""
     ): Promise<FitplanDataset> {
       activeUserIdRef.current = uid;
       setUser({ id: uid, email, isLocalMode: isLocal });
 
       const cached = await loadOfflineDataset(uid);
-      const initial = cached ?? createInitialDataset(uid, email);
+      const initial =
+        cached ??
+        (uid === "local-user"
+          ? createInitialDataset("local-user", "")
+          : createStarterDatasetForUser(uid, email, fullName));
       if (email && !initial.profile.email) initial.profile.email = email;
 
       // Only migrate legacy V4 localStorage (`fitplan-v1`) into the unauthenticated local-user store
@@ -748,6 +841,7 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
     async function bootstrap() {
       let uid = "local-user";
       let email = "";
+      let authFullName = "";
       let isLocal = !supabaseConfigured;
 
       if (supabase) {
@@ -757,12 +851,16 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
         if (authUser) {
           uid = authUser.id;
           email = authUser.email ?? "";
+          authFullName =
+            typeof authUser.user_metadata?.full_name === "string"
+              ? authUser.user_metadata.full_name
+              : "";
           isLocal = false;
         }
       }
 
       if (!mounted) return;
-      const loaded = await loadUserPartition(uid, email, isLocal);
+      const loaded = await loadUserPartition(uid, email, isLocal, authFullName);
       if (mounted) setReady(true);
 
       if (supabase && !isLocal && navigator.onLine) {
@@ -795,10 +893,15 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
       if (!mounted) return;
       if (session?.user) {
         if (session.user.id !== activeUserIdRef.current) {
+          const authFullName =
+            typeof session.user.user_metadata?.full_name === "string"
+              ? session.user.user_metadata.full_name
+              : "";
           const loaded = await loadUserPartition(
             session.user.id,
             session.user.email ?? "",
-            false
+            false,
+            authFullName
           );
           if (navigator.onLine) {
             await syncWithSupabase(session.user.id, loaded);
@@ -1114,23 +1217,45 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
   const updateMealPlanSlots = useCallback(
     (
       slots: PlannedMealSlot[],
-      scheduleType?: UserPreferences["mealScheduleType"]
+      scheduleType?: UserPreferences["mealScheduleType"],
+      quiet = false
     ) => {
+      const uid = activeUserIdRef.current;
       const now = new Date().toISOString();
-      commitDataset((prev) => ({
-        ...prev,
-        mealPlanSlots: slots,
-        preferences: scheduleType
-          ? { ...prev.preferences, mealScheduleType: scheduleType, updatedAt: now }
-          : prev.preferences,
-      }));
-      showToast("Meal plan updated");
+      const effectiveSchedule =
+        scheduleType ?? datasetRef.current.preferences.mealScheduleType;
+      commitDataset(
+        (prev) => ({
+          ...prev,
+          mealPlanSlots: slots,
+          preferences: scheduleType
+            ? { ...prev.preferences, mealScheduleType: scheduleType, updatedAt: now }
+            : prev.preferences,
+        }),
+        uid !== "local-user"
+          ? [
+              {
+                entity: "meal_plan",
+                operation: "upsert",
+                recordId: uid,
+                payload: {
+                  title: isOwnerEmail(datasetRef.current.profile.email)
+                    ? "FITPLAN V4 Meal Plan"
+                    : "Personal Meal Plan",
+                  scheduleType: effectiveSchedule,
+                  slots,
+                },
+              },
+            ]
+          : undefined
+      );
+      if (!quiet) showToast("Meal plan updated");
     },
     [commitDataset, showToast]
   );
 
   const saveWorkoutProgram = useCallback(
-    (program: WorkoutDayRoutine[]) => {
+    (program: WorkoutDayRoutine[], quiet = false) => {
       const uid = activeUserIdRef.current;
       commitDataset(
         (prev) => ({
@@ -1148,7 +1273,7 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
             ]
           : undefined
       );
-      showToast("Workout routine saved");
+      if (!quiet) showToast("Workout routine saved");
     },
     [commitDataset, showToast]
   );
@@ -1963,32 +2088,31 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
     [commitDataset]
   );
 
-  const regenerateShoppingFromMealPlan = useCallback(() => {
-    const slots =
-      dataset.mealPlanSlots.length > 0
-        ? dataset.mealPlanSlots
-        : dataset.preferences.mealScheduleType === "four_meals"
-          ? V4_FOUR_MEAL_SLOTS
-          : dataset.preferences.mealScheduleType === "three_meals"
-            ? V4_THREE_MEAL_SLOTS
-            : V4_TWO_MEAL_SHAKE_SLOTS;
-    const weekStart = getWeekMondayKey();
-    const nextList = generateWeeklyGroceryListFromMealPlan(
-      slots,
-      allFoods,
-      weekStart,
-      dataset.shoppingItems
-    );
-    commitDataset((prev) => ({ ...prev, shoppingItems: nextList }));
-    showToast("Grocery list generated from meal plan");
-  }, [
-    allFoods,
-    commitDataset,
-    dataset.mealPlanSlots,
-    dataset.preferences.mealScheduleType,
-    dataset.shoppingItems,
-    showToast,
-  ]);
+  const regenerateShoppingFromMealPlan = useCallback(
+    (overrideSlots?: PlannedMealSlot[], quiet = false) => {
+      const current = datasetRef.current;
+      const slots =
+        overrideSlots && overrideSlots.length > 0
+          ? overrideSlots
+          : current.mealPlanSlots.length > 0
+            ? current.mealPlanSlots
+            : current.preferences.mealScheduleType === "four_meals"
+              ? V4_FOUR_MEAL_SLOTS
+              : current.preferences.mealScheduleType === "three_meals"
+                ? V4_THREE_MEAL_SLOTS
+                : V4_TWO_MEAL_SHAKE_SLOTS;
+      const weekStart = getWeekMondayKey();
+      const nextList = generateWeeklyGroceryListFromMealPlan(
+        slots,
+        allFoods,
+        weekStart,
+        current.shoppingItems
+      );
+      commitDataset((prev) => ({ ...prev, shoppingItems: nextList }));
+      if (!quiet) showToast("Grocery list generated from meal plan");
+    },
+    [allFoods, commitDataset, showToast]
+  );
 
   const resetShoppingWeek = useCallback(() => {
     commitDataset((prev) => ({
@@ -2093,7 +2217,10 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
 
   const resetAllLocalData = useCallback(async () => {
     const uid = activeUserIdRef.current;
-    const fresh = createInitialDataset(uid, user?.email ?? "");
+    const fresh =
+      uid === "local-user"
+        ? createInitialDataset("local-user", "")
+        : createStarterDatasetForUser(uid, user?.email ?? "");
     datasetRef.current = fresh;
     setDataset(fresh);
     setActiveWorkout(null);

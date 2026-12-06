@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isOwnerEmail } from "@/lib/owner";
 import { resolveSupabasePublicConfig } from "@/lib/supabase/config";
 
 const PUBLIC_PATHS = new Set([
@@ -67,10 +68,29 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  if (user && (pathname === "/auth/login" || pathname === "/auth/signup")) {
-    const redirectUrl = request.nextUrl.clone();
-    redirectUrl.pathname = "/";
-    return NextResponse.redirect(redirectUrl);
+  if (user) {
+    const ownerAccount = isOwnerEmail(user.email);
+
+    if (!ownerAccount && (pathname === "/" || pathname === "/auth/login" || pathname === "/auth/signup")) {
+      const { data: profileRow } = await supabase
+        .from("profiles")
+        .select("onboarding_completed")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      const onboarded = Boolean(profileRow?.onboarding_completed);
+      if (!onboarded) {
+        const redirectUrl = request.nextUrl.clone();
+        redirectUrl.pathname = "/onboarding";
+        return NextResponse.redirect(redirectUrl);
+      }
+    }
+
+    if (pathname === "/auth/login" || pathname === "/auth/signup") {
+      const redirectUrl = request.nextUrl.clone();
+      redirectUrl.pathname = "/";
+      return NextResponse.redirect(redirectUrl);
+    }
   }
 
   return supabaseResponse;

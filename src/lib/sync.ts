@@ -79,6 +79,22 @@ export async function getSignedProgressPhotoUrl(
   return data.signedUrl;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isUuid(value?: string | null): value is string {
+  return Boolean(value && UUID_RE.test(value));
+}
+
+const SYNC_ENTITY_PRIORITY: Record<string, number> = {
+  profile: 1,
+  goals: 2,
+  preferences: 3,
+  habit: 4,
+  workout_program: 5,
+  meal_plan: 6,
+};
+
 /**
  * Flushes pending offline mutations in IndexedDB sync_outbox to Supabase PostgreSQL.
  */
@@ -86,7 +102,11 @@ export async function flushOutboxToSupabase(
   supabase: SupabaseClient,
   userId: string
 ): Promise<{ synced: number; remaining: number }> {
-  const outbox = await getSyncOutbox(userId);
+  const outbox = [...(await getSyncOutbox(userId))].sort(
+    (a, b) =>
+      (SYNC_ENTITY_PRIORITY[a.entity] ?? 20) -
+      (SYNC_ENTITY_PRIORITY[b.entity] ?? 20)
+  );
   let synced = 0;
 
   for (const item of outbox) {
@@ -553,8 +573,26 @@ async function applySyncItemToSupabase(
       }
       break;
     }
+    case "meal_plan": {
+      const mp = payload as {
+        title?: string;
+        scheduleType: string;
+        slots: FitplanDataset["mealPlanSlots"];
+      };
+      const { error } = await supabase.from("meal_plans").upsert({
+        id: userId,
+        user_id: userId,
+        title: mp.title ?? "Personalized Meal Plan",
+        schedule_type: mp.scheduleType,
+        is_active: true,
+        weekly_plan: mp.slots,
+      });
+      if (error) throw error;
+      break;
+    }
     case "habit": {
       const h = payload as HabitItem;
+      if (!isUuid(h.id)) break;
       const { error } = await supabase.from("habits").upsert({
         id: h.id,
         user_id: userId,
@@ -567,6 +605,7 @@ async function applySyncItemToSupabase(
     }
     case "habit_log": {
       const hl = payload as HabitLog;
+      if (!isUuid(hl.id) || !isUuid(hl.habitId)) break;
       const { error } = await supabase.from("habit_logs").upsert(
         {
           id: hl.id,
@@ -581,8 +620,8 @@ async function applySyncItemToSupabase(
       break;
     }
     case "shopping_item": {
-      // Synced locally in IndexedDB; shopping_lists + shopping_items can be persisted cleanly
       const si = payload as ShoppingItem;
+      if (!isUuid(recordId)) break;
       if (operation === "delete") {
         await supabase.from("shopping_items").delete().eq("id", recordId).eq("user_id", userId);
       } else {

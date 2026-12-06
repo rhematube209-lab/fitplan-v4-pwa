@@ -26,6 +26,7 @@ import {
 import { useFitplan } from "@/components/providers/FitplanProvider";
 import { Button } from "@/components/ui/button";
 import { Progress, Skeleton } from "@/components/ui/progress";
+import { isOwnerEmail } from "@/lib/owner";
 import { getLocalDateKey } from "@/data/defaults";
 import { computeLoggingStreak } from "@/lib/analytics";
 import { formatWeight, roundTo } from "@/lib/nutrition";
@@ -44,6 +45,7 @@ export default function TodayPage() {
   const {
     ready,
     dataset,
+    user,
     activeWorkout,
     selectedDate,
     setSelectedDate,
@@ -245,6 +247,7 @@ export default function TodayPage() {
   }
 
   const calTarget = Math.max(1, dataset.goals.dailyCalories);
+  const canUseV4Preset = user?.isLocalMode || isOwnerEmail(user?.email);
   const calPctRaw = Math.round((totals.cal / calTarget) * 100);
   const calPctRing = Math.min(100, calPctRaw);
   const calRingOffset = roundTo(
@@ -326,7 +329,9 @@ export default function TodayPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-xs font-bold text-[var(--fp-text)]">
-                Personalize your targets or import FITPLAN V4 defaults
+                {canUseV4Preset
+                  ? "Personalize your targets or import FITPLAN V4 defaults"
+                  : "Finish setting up your personal profile & fitness plan"}
               </div>
               <p className="text-xs text-[var(--fp-muted)] mt-0.5 tabular-nums">
                 Current baseline: {dataset.goals.dailyCalories.toLocaleString()}{" "}
@@ -335,14 +340,16 @@ export default function TodayPage() {
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={importV4DefaultProgram}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Keep V4 Plan
-              </Button>
+              {canUseV4Preset && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={importV4DefaultProgram}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Keep V4 Plan
+                </Button>
+              )}
               <Link href="/onboarding">
                 <Button size="sm">Setup</Button>
               </Link>

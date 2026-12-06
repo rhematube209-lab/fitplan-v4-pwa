@@ -1,3 +1,6 @@
+import { isOwnerEmail } from "@/lib/owner";
+import { buildEmptyWorkoutProgram } from "@/lib/plan-builder";
+import { createUid } from "@/lib/utils";
 import type {
   FitnessGoals,
   FitplanDataset,
@@ -301,8 +304,8 @@ export function createDefaultShoppingItems(weekStart: string): ShoppingItem[] {
     { name: "Cooking oil", quantity: "105 g", category: "Supplements & Pantry", estimatedPriceEtb: 35 },
   ];
 
-  return base.map((item, idx) => ({
-    id: `shop-default-${weekStart}-${idx}`,
+  return base.map((item) => ({
+    id: createUid("shop"),
     name: item.name,
     quantity: item.quantity,
     category: item.category,
@@ -311,6 +314,13 @@ export function createDefaultShoppingItems(weekStart: string): ShoppingItem[] {
     isCustom: false,
     weekStart,
     updatedAt: now,
+  }));
+}
+
+export function createDefaultHabitsForUser(): HabitItem[] {
+  return DEFAULT_HABITS.map((h) => ({
+    ...h,
+    id: createUid("hab"),
   }));
 }
 
@@ -417,6 +427,125 @@ export function createInitialDataset(userId = "local-user", email = ""): Fitplan
     habitLogs: [],
     shoppingItems: createDefaultShoppingItems(weekStart),
     soyCalculatorGrams: 50,
+    lastSyncedAt: null,
+  };
+}
+
+/**
+ * Creates the initial cloud dataset for an authenticated account.
+ * The owner account (`tamerumengesha209@gmail.com`) receives the current FITPLAN V4 plan;
+ * every other registered account starts with a clean, neutral slate ready for personal onboarding.
+ */
+export function createStarterDatasetForUser(
+  userId: string,
+  email: string,
+  fullName = ""
+): FitplanDataset {
+  const epoch = "1970-01-01T00:00:00.000Z";
+  const tz =
+    typeof Intl !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+      : "UTC";
+
+  if (isOwnerEmail(email)) {
+    const ownerBase = createInitialDataset(userId, email);
+    return {
+      ...ownerBase,
+      profile: {
+        ...ownerBase.profile,
+        fullName: fullName.trim() || "Tamer",
+        onboardingCompleted: true,
+        updatedAt: epoch,
+      },
+      goals: {
+        ...ownerBase.goals,
+        updatedAt: epoch,
+      },
+      preferences: {
+        ...ownerBase.preferences,
+        updatedAt: epoch,
+      },
+      workoutProgram: structuredClone(DEFAULT_V4_WORKOUT_PROGRAM).map((day) => ({
+        ...day,
+        id: createUid("wday"),
+        exercises: day.exercises.map((ex) => ({ ...ex, id: createUid("rex") })),
+      })),
+      habits: createDefaultHabitsForUser(),
+    };
+  }
+
+  return {
+    version: 4,
+    profile: {
+      id: userId,
+      email,
+      fullName: fullName.trim() || "New Athlete",
+      age: 28,
+      sex: "male",
+      heightCm: 175,
+      startingWeightKg: 75,
+      currentWeightKg: 75,
+      onboardingCompleted: false,
+      timezone: tz,
+      updatedAt: epoch,
+    },
+    goals: {
+      objective: "lose_fat",
+      experience: "beginner",
+      activityLevel: "lightly_active",
+      targetWeightKg: 70,
+      gymDaysPerWeek: 3,
+      availableDays: [0, 2, 4],
+      programWeeks: 12,
+      dailyCalories: 2000,
+      dailyProteinG: 140,
+      dailyCarbsG: 215,
+      dailyFatG: 65,
+      dailyWaterMl: 2500,
+      sleepTargetHours: 8,
+      dailyStepsTarget: 8000,
+      manualMacroOverride: false,
+      updatedAt: epoch,
+    },
+    preferences: {
+      theme: "system",
+      weightUnit: "kg",
+      lengthUnit: "cm",
+      volumeUnit: "ml",
+      mealScheduleType: "three_meals",
+      preferredWorkoutTime: "18:00",
+      mealTimes: ["08:00", "13:00", "19:00"],
+      bedTime: "23:00",
+      wakeTime: "07:00",
+      dietaryPreferences: [],
+      notificationSettings: {
+        enabled: false,
+        workoutReminder: false,
+        mealReminder: false,
+        waterReminder: false,
+        sleepReminder: false,
+        weeklyReport: false,
+      },
+      includePhotosInBackups: false,
+      updatedAt: epoch,
+    },
+    customFoods: [],
+    customExercises: [],
+    meals: [],
+    mealPresets: [],
+    mealPlanSlots: [],
+    workoutProgram: buildEmptyWorkoutProgram(),
+    workoutSessions: [],
+    weightLogs: [],
+    bodyMeasurements: [],
+    progressPhotos: [],
+    waterLogs: [],
+    sleepLogs: [],
+    stepLogs: [],
+    habits: createDefaultHabitsForUser(),
+    habitLogs: [],
+    shoppingItems: [],
+    soyCalculatorGrams: 40,
     lastSyncedAt: null,
   };
 }

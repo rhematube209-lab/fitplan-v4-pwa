@@ -105,7 +105,7 @@ export default function ShoppingPage() {
         <Button
           size="sm"
           variant="secondary"
-          onClick={regenerateShoppingFromMealPlan}
+          onClick={() => regenerateShoppingFromMealPlan()}
         >
           <RefreshCw className="h-3.5 w-3.5" /> Sync from Meal Plan
         </Button>

@@ -4,12 +4,23 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Sparkles } from "lucide-react";
 import { useFitplan } from "@/components/providers/FitplanProvider";
-import { Badge } from "@/components/ui/progress";
+import { Badge, Skeleton } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
-import { getLocalDateKey, V4_FOUR_MEAL_SLOTS, V4_THREE_MEAL_SLOTS, V4_TWO_MEAL_SHAKE_SLOTS } from "@/data/defaults";
-import { estimateNutritionTargets, fromInputLength, fromInputWeight, toDisplayLength, toDisplayWeight } from "@/lib/nutrition";
+import { getLocalDateKey } from "@/data/defaults";
+import {
+  estimateNutritionTargets,
+  fromInputLength,
+  fromInputWeight,
+  toDisplayLength,
+  toDisplayWeight,
+} from "@/lib/nutrition";
+import { isOwnerEmail } from "@/lib/owner";
+import {
+  buildPersonalizedMealPlan,
+  buildPersonalizedWorkoutProgram,
+} from "@/lib/plan-builder";
 import { calculateSleepDurationHours } from "@/lib/sleep";
 import type {
   ActivityLevel,
@@ -25,24 +36,55 @@ import type {
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export default function OnboardingPage() {
+  const { ready, dataset } = useFitplan();
+
+  if (!ready) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-6 space-y-4">
+        <Skeleton className="h-16 w-full rounded-2xl" />
+        <Skeleton className="h-80 w-full rounded-2xl" />
+      </div>
+    );
+  }
+
+  return <OnboardingWizard key={dataset.profile.id} />;
+}
+
+function OnboardingWizard() {
   const router = useRouter();
   const {
     dataset,
+    user,
     updateProfileAndGoals,
     importV4DefaultProgram,
+    saveWorkoutProgram,
     updateMealPlanSlots,
+    regenerateShoppingFromMealPlan,
     upsertWeightLog,
     showToast,
   } = useFitplan();
 
   const [step, setStep] = useState(1);
+  const canUseV4Preset = user?.isLocalMode || isOwnerEmail(user?.email);
 
   // Units & basics
-  const [weightUnit, setWeightUnit] = useState<WeightUnit>(dataset.preferences.weightUnit);
-  const [lengthUnit, setLengthUnit] = useState<LengthUnit>(dataset.preferences.lengthUnit);
-  const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>(dataset.preferences.volumeUnit);
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>(
+    dataset.preferences.weightUnit
+  );
+  const [lengthUnit, setLengthUnit] = useState<LengthUnit>(
+    dataset.preferences.lengthUnit
+  );
+  const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>(
+    dataset.preferences.volumeUnit
+  );
 
-  const [fullName, setFullName] = useState(dataset.profile.fullName);
+  const initialName =
+    dataset.profile.fullName === "New Athlete" ||
+    dataset.profile.fullName === "FITPLAN Athlete"
+      ? ""
+      : dataset.profile.fullName;
+
+  const [fullName, setFullName] = useState(initialName);
   const [age, setAge] = useState(String(dataset.profile.age));
   const [sex, setSex] = useState<Sex>(dataset.profile.sex);
   const [heightInput, setHeightInput] = useState(
@@ -56,16 +98,30 @@ export default function OnboardingPage() {
   );
 
   // Training & schedule
-  const [objective, setObjective] = useState<FitnessObjective>(dataset.goals.objective);
-  const [experience, setExperience] = useState<TrainingExperience>(dataset.goals.experience);
-  const [activityLevel, setActivityLevel] = useState<ActivityLevel>(dataset.goals.activityLevel);
-  const [availableDays, setAvailableDays] = useState<number[]>(dataset.goals.availableDays);
-  const [workoutTime, setWorkoutTime] = useState(dataset.preferences.preferredWorkoutTime);
+  const [objective, setObjective] = useState<FitnessObjective>(
+    dataset.goals.objective
+  );
+  const [experience, setExperience] = useState<TrainingExperience>(
+    dataset.goals.experience
+  );
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>(
+    dataset.goals.activityLevel
+  );
+  const [availableDays, setAvailableDays] = useState<number[]>(
+    dataset.goals.availableDays
+  );
+  const [workoutTime, setWorkoutTime] = useState(
+    dataset.preferences.preferredWorkoutTime
+  );
   const [mealScheduleType, setMealScheduleType] = useState<MealScheduleType>(
     dataset.preferences.mealScheduleType
   );
-  const [meal1Time, setMeal1Time] = useState(dataset.preferences.mealTimes[0] ?? "12:00");
-  const [meal2Time, setMeal2Time] = useState(dataset.preferences.mealTimes[1] ?? "20:00");
+  const [meal1Time, setMeal1Time] = useState(
+    dataset.preferences.mealTimes[0] ?? "08:00"
+  );
+  const [meal2Time, setMeal2Time] = useState(
+    dataset.preferences.mealTimes[1] ?? "19:00"
+  );
   const [bedTime, setBedTime] = useState(dataset.preferences.bedTime);
   const [wakeTime, setWakeTime] = useState(dataset.preferences.wakeTime);
   const [dietaryText, setDietaryText] = useState(
@@ -73,14 +129,17 @@ export default function OnboardingPage() {
   );
 
   // Calculated nutrition estimates (manual override supported)
-  const heightCm = fromInputLength(Number(heightInput) || 188, lengthUnit);
-  const weightKg = fromInputWeight(Number(currentWeightInput) || 102, weightUnit);
-  const targetWeightKg = fromInputWeight(Number(targetWeightInput) || 95, weightUnit);
+  const heightCm = fromInputLength(Number(heightInput) || 175, lengthUnit);
+  const weightKg = fromInputWeight(Number(currentWeightInput) || 75, weightUnit);
+  const targetWeightKg = fromInputWeight(
+    Number(targetWeightInput) || 70,
+    weightUnit
+  );
 
   const estimate = useMemo(
     () =>
       estimateNutritionTargets({
-        age: Number(age) || 30,
+        age: Number(age) || 28,
         sex,
         heightCm,
         weightKg,
@@ -88,7 +147,15 @@ export default function OnboardingPage() {
         gymDaysPerWeek: Math.max(1, availableDays.length),
         objective,
       }),
-    [age, sex, heightCm, weightKg, activityLevel, availableDays.length, objective]
+    [
+      age,
+      sex,
+      heightCm,
+      weightKg,
+      activityLevel,
+      availableDays.length,
+      objective,
+    ]
   );
 
   const [calories, setCalories] = useState<string>("");
@@ -105,6 +172,21 @@ export default function OnboardingPage() {
   const effectiveWater = waterMl ? Number(waterMl) : estimate.dailyWaterMl;
   const sleepHours = calculateSleepDurationHours(bedTime, wakeTime);
 
+  const parsedDietary = useMemo(
+    () =>
+      dietaryText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [dietaryText]
+  );
+
+  const previewSlotsCount = useMemo(() => {
+    if (mealScheduleType === "two_meals") return 2;
+    if (mealScheduleType === "four_meals") return 4;
+    return 3;
+  }, [mealScheduleType]);
+
   const toggleDay = (idx: number) => {
     setAvailableDays((prev) =>
       prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort()
@@ -118,10 +200,26 @@ export default function OnboardingPage() {
 
   const handleFinish = (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedDays = availableDays.length > 0 ? availableDays : [0, 2, 4];
+
+    const personalizedProgram = buildPersonalizedWorkoutProgram({
+      availableDays: resolvedDays,
+      objective,
+      experience,
+    });
+
+    const personalizedSlots = buildPersonalizedMealPlan({
+      dailyCalories: effectiveCal,
+      dailyProteinG: effectiveProtein,
+      mealScheduleType,
+      mealTimes: [meal1Time, meal2Time],
+      dietaryPreferences: parsedDietary,
+    });
+
     updateProfileAndGoals(
       {
         fullName: fullName.trim() || "FITPLAN Athlete",
-        age: Math.max(13, Math.min(120, Number(age) || 30)),
+        age: Math.max(13, Math.min(120, Number(age) || 28)),
         sex,
         heightCm,
         startingWeightKg: weightKg,
@@ -133,14 +231,17 @@ export default function OnboardingPage() {
         experience,
         activityLevel,
         targetWeightKg,
-        gymDaysPerWeek: Math.max(1, availableDays.length),
-        availableDays,
+        gymDaysPerWeek: Math.max(1, resolvedDays.length),
+        availableDays: resolvedDays,
         dailyCalories: effectiveCal,
         dailyProteinG: effectiveProtein,
         dailyCarbsG: effectiveCarbs,
         dailyFatG: effectiveFat,
         dailyWaterMl: effectiveWater,
-        sleepTargetHours: Math.max(5, Math.min(12, Math.round(sleepHours * 2) / 2)),
+        sleepTargetHours: Math.max(
+          5,
+          Math.min(12, Math.round(sleepHours * 2) / 2)
+        ),
         manualMacroOverride: manualOverride,
       },
       {
@@ -152,56 +253,53 @@ export default function OnboardingPage() {
         mealTimes: [meal1Time, meal2Time],
         bedTime,
         wakeTime,
-        dietaryPreferences: dietaryText
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
+        dietaryPreferences: parsedDietary,
       }
     );
 
-    if (mealScheduleType === "four_meals") {
-      updateMealPlanSlots(V4_FOUR_MEAL_SLOTS, "four_meals");
-    } else if (mealScheduleType === "three_meals") {
-      updateMealPlanSlots(V4_THREE_MEAL_SLOTS, "three_meals");
-    } else {
-      updateMealPlanSlots(V4_TWO_MEAL_SHAKE_SLOTS, mealScheduleType);
-    }
+    saveWorkoutProgram(personalizedProgram, true);
+    updateMealPlanSlots(personalizedSlots, mealScheduleType, true);
+    regenerateShoppingFromMealPlan(personalizedSlots, true);
 
     if (dataset.weightLogs.length === 0) {
       upsertWeightLog(weightKg, getLocalDateKey(), "Starting weight");
     }
 
-    showToast("Profile & targets configured");
+    showToast("Personal profile, workout split & meal plan created");
     router.push("/");
+    router.refresh();
   };
 
   return (
     <div className="max-w-xl mx-auto px-4 py-6 space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <Badge>Step {step} of 3</Badge>
           <h1 className="text-2xl font-bold tracking-tight mt-2">
             Personalize FITPLAN
           </h1>
           <p className="text-xs text-[var(--fp-muted)]">
-            Configure your body metrics, training schedule, and nutrition targets.
+            Configure your body metrics, training schedule, and nutrition
+            targets.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={handleLoadV4Defaults}
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Use V4 Default Plan
-        </Button>
+        {canUseV4Preset && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={handleLoadV4Defaults}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Use V4 Default Plan
+          </Button>
+        )}
       </div>
 
       <form onSubmit={handleFinish}>
         {step === 1 && (
           <Card accentTop className="space-y-3">
-            <h2 className="text-base font-bold">Body & Units</h2>
+            <h2 className="text-base font-bold">Body &amp; Units</h2>
 
             <div className="grid grid-cols-3 gap-2">
               <div>
@@ -330,7 +428,7 @@ export default function OnboardingPage() {
 
         {step === 2 && (
           <Card accentTop className="space-y-3">
-            <h2 className="text-base font-bold">Goal & Routine</h2>
+            <h2 className="text-base font-bold">Goal &amp; Routine</h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
@@ -339,13 +437,15 @@ export default function OnboardingPage() {
                 </label>
                 <Select
                   value={objective}
-                  onChange={(e) => setObjective(e.target.value as FitnessObjective)}
+                  onChange={(e) =>
+                    setObjective(e.target.value as FitnessObjective)
+                  }
                 >
-                  <option value="recomposition">Build muscle & lose fat</option>
+                  <option value="recomposition">Build muscle &amp; lose fat</option>
                   <option value="lose_fat">Fat loss</option>
                   <option value="build_muscle">Muscle gain</option>
                   <option value="maintain">Maintain weight</option>
-                  <option value="endurance">Endurance & fitness</option>
+                  <option value="endurance">Endurance &amp; fitness</option>
                 </Select>
               </div>
               <div>
@@ -369,7 +469,9 @@ export default function OnboardingPage() {
                 </label>
                 <Select
                   value={activityLevel}
-                  onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                  onChange={(e) =>
+                    setActivityLevel(e.target.value as ActivityLevel)
+                  }
                 >
                   <option value="sedentary">Sedentary</option>
                   <option value="lightly_active">Lightly active</option>
@@ -482,7 +584,7 @@ export default function OnboardingPage() {
                 Dietary preferences (comma-separated)
               </label>
               <Input
-                placeholder="e.g. Ethiopian staples, High protein, Fasting-friendly"
+                placeholder="e.g. Ethiopian staples, High protein, Vegetarian, Fasting-friendly"
                 value={dietaryText}
                 onChange={(e) => setDietaryText(e.target.value)}
               />
@@ -515,6 +617,10 @@ export default function OnboardingPage() {
               <p className="text-xs text-[var(--fp-muted)] mt-1">
                 {estimate.note}
               </p>
+              <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--fp-accent-soft)] text-[var(--fp-accent)] text-[11px] font-semibold">
+                Generating {Math.max(1, availableDays.length)}-day workout split
+                &amp; {previewSlotsCount}-slot meal plan
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -626,7 +732,7 @@ export default function OnboardingPage() {
               </Button>
               <Button type="submit" className="flex-1">
                 <Check className="h-4 w-4" />
-                Save & Start FITPLAN
+                Save &amp; Start FITPLAN
               </Button>
             </div>
           </Card>

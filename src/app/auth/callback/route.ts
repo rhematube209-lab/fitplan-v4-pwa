@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { EmailOtpType } from "@supabase/supabase-js";
+import { isOwnerEmail } from "@/lib/owner";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
@@ -8,25 +9,55 @@ export async function GET(request: Request) {
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
   const next = searchParams.get("next") ?? "/";
-  const safeNext = next.startsWith("/") ? next : "/";
+  const safeNext =
+    next.startsWith("/") && !next.startsWith("//") ? next : "/";
 
   const supabase = await createSupabaseServerClient();
   if (supabase) {
+    let authedUserEmail: string | undefined;
+    let authedUserId: string | undefined;
+    let verified = false;
+
     if (code) {
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      const { data, error } = await supabase.auth.exchangeCodeForSession(code);
       if (!error) {
-        return NextResponse.redirect(`${origin}${safeNext}`);
+        verified = true;
+        authedUserId = data.user?.id;
+        authedUserEmail = data.user?.email;
       }
     } else if (tokenHash && type) {
-      const { error } = await supabase.auth.verifyOtp({
+      const { data, error } = await supabase.auth.verifyOtp({
         token_hash: tokenHash,
         type,
       });
       if (!error) {
-        const target =
-          type === "recovery" ? "/auth/reset-password" : safeNext;
-        return NextResponse.redirect(`${origin}${target}`);
+        verified = true;
+        authedUserId = data.user?.id;
+        authedUserEmail = data.user?.email;
       }
+    }
+
+    if (verified) {
+      if (type === "recovery") {
+        return NextResponse.redirect(`${origin}/auth/reset-password`);
+      }
+
+      let target = safeNext;
+      if (
+        safeNext === "/" &&
+        authedUserId &&
+        !isOwnerEmail(authedUserEmail)
+      ) {
+        const { data: profileRow } = await supabase
+          .from("profiles")
+          .select("onboarding_completed")
+          .eq("id", authedUserId)
+          .maybeSingle();
+        if (profileRow && !profileRow.onboarding_completed) {
+          target = "/onboarding";
+        }
+      }
+      return NextResponse.redirect(`${origin}${target}`);
     }
   }
 

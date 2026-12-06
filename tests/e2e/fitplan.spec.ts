@@ -324,7 +324,15 @@ test.describe("FITPLAN full-stack user journeys", () => {
     page,
   }) => {
     const widths = [320, 375, 390, 430, 768, 1024, 1440];
-    const routes = ["/", "/workout", "/nutrition", "/progress", "/profile"];
+    const routes = [
+      "/",
+      "/workout",
+      "/nutrition",
+      "/progress",
+      "/profile",
+      "/auth/login",
+      "/auth/signup",
+    ];
 
     for (const theme of ["Light", "Dark"] as const) {
       await page.goto("/profile");

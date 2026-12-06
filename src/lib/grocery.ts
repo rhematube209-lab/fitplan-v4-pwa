@@ -1,5 +1,6 @@
 import type { FoodItem, PlannedMealSlot, ShoppingItem } from "@/types/fitplan";
 import { roundTo } from "@/lib/nutrition";
+import { createUid } from "@/lib/utils";
 
 /**
  * Generates a 7-day categorized weekly grocery list from the user's active meal plan slots.
@@ -44,7 +45,7 @@ export function generateWeeklyGroceryListFromMealPlan(
 
   const now = new Date().toISOString();
   const generated: ShoppingItem[] = Array.from(aggregated.entries()).map(
-    ([key, entry], idx) => {
+    ([, entry]) => {
       const quantity =
         entry.grams >= 1000
           ? `${roundTo(entry.grams / 1000, 2)} ${entry.unit === "ml" ? "L" : "kg"}`
@@ -55,7 +56,7 @@ export function generateWeeklyGroceryListFromMealPlan(
           : null;
 
       return {
-        id: `shop-gen-${weekStart}-${idx}-${key.replace(/[^a-z0-9]/g, "")}`,
+        id: createUid("shop"),
         name: entry.name,
         quantity,
         category: entry.category,
