@@ -211,6 +211,41 @@ test.describe("FITPLAN full-stack user journeys", () => {
       page.locator('img[alt*="Front progress photo"]')
     ).toBeVisible();
 
+    // Switch Weight trend card dropdown to Workout calendar and inspect missed/worked days
+    await page
+      .getByRole("button", { name: "Switch trend or workout calendar view" })
+      .click();
+    await page.getByRole("menuitem", { name: "Workout calendar" }).click();
+    await expect(page.getByText(/Worked out:/i)).toBeVisible();
+    await expect(page.getByText(/No workout:/i)).toBeVisible();
+
+    const missedCell = page.locator('button[aria-label$="No workout"]').last();
+    await missedCell.click();
+    await expect(
+      page.getByRole("dialog").getByText(/Didn't work out/i)
+    ).toBeVisible();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /Log workout for/i })
+      .click();
+
+    await page
+      .getByLabel("Exercise library picker")
+      .selectOption("Machine chest press");
+    await page.getByLabel("Set 1 weight").fill("65");
+    await page.getByRole("button", { name: "Save workout" }).click();
+
+    const workedCell = page.locator('button[aria-label$="Worked out"]').first();
+    await expect(workedCell).toBeVisible();
+    await workedCell.click();
+    await expect(
+      page.getByRole("dialog").getByText(/Worked out · 1 session/i)
+    ).toBeVisible();
+    await expect(
+      page.getByRole("dialog").getByText(/Machine chest press/i).first()
+    ).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
     await page.goto("/calendar");
     await expect(page.getByText(/500 ml water/i)).toBeVisible();
     await expect(page.getByText(/7.5 h/i).first()).toBeVisible();
