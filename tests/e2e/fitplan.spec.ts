@@ -91,6 +91,41 @@ test.describe("FITPLAN full-stack user journeys", () => {
 
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await page.getByRole("tab", { name: "Mon" }).click();
+
+    // Clicking an exercise in Weekly Plan opens the form photos & short video card
+    await page.getByRole("button", { name: /Inspect Machine chest press/i }).click();
+    const modalImg = page
+      .getByRole("dialog")
+      .locator('img[alt*="Machine chest press"]')
+      .first();
+    await expect(modalImg).toBeVisible();
+    await expect(
+      page.getByRole("dialog").getByRole("link", { name: /Watch Short Form Video/i })
+    ).toHaveAttribute("href", /^https:\/\/www\.youtube\.com\/shorts\//);
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
+    // Edit Monday routine and + Add an exercise from the Exercise Library picker
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.getByText(/Exercises \(7\)/i)).toBeVisible();
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByLabel("Filter muscle to add").selectOption("Chest");
+    await page.getByLabel("Choose exercise to add").selectOption("barbell-bench-press");
+    await page.getByRole("button", { name: "Add Exercise" }).click();
+    await expect(page.getByText(/Exercises \(8\)/i)).toBeVisible();
+    await page.getByRole("button", { name: "Save routine" }).click();
+    const addedRow = page.getByRole("button", {
+      name: /Inspect Barbell bench press/i,
+    });
+    await expect(addedRow).toBeVisible();
+    await addedRow.click();
+    await expect(
+      page
+        .getByRole("dialog")
+        .locator('img[alt*="Barbell bench press"]')
+        .first()
+    ).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
     await page.getByRole("button", { name: /Start Active Mode/i }).click();
     await expect(page).toHaveURL(/\/workout\/active/);
 

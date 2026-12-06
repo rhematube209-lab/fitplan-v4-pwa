@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +8,7 @@ import {
   ArrowDown,
   ArrowUp,
   Award,
+  ChevronRight,
   Copy,
   Dumbbell,
   ExternalLink,
@@ -43,7 +44,11 @@ import { computeStrengthAnalytics } from "@/lib/analytics";
 import { formatWeight, toDisplayWeight } from "@/lib/nutrition";
 import { getDayIndexMonSun } from "@/lib/sleep";
 import { createUid } from "@/lib/utils";
-import type { ExerciseLibraryItem, WorkoutDayRoutine } from "@/types/fitplan";
+import type {
+  ExerciseLibraryItem,
+  RoutineExercise,
+  WorkoutDayRoutine,
+} from "@/types/fitplan";
 
 function getExerciseVideoHref(ex: ExerciseLibraryItem): string {
   return (
@@ -52,6 +57,36 @@ function getExerciseVideoHref(ex: ExerciseLibraryItem): string {
       ex.videoSearchQuery
     )}`
   );
+}
+
+function findLibraryExercise(
+  catalog: ExerciseLibraryItem[],
+  routineEx: RoutineExercise
+): ExerciseLibraryItem {
+  if (routineEx.exerciseId) {
+    const byId = catalog.find((item) => item.id === routineEx.exerciseId);
+    if (byId) return byId;
+  }
+  const normalized = routineEx.name.trim().toLowerCase();
+  const byName = catalog.find(
+    (item) => item.name.trim().toLowerCase() === normalized
+  );
+  if (byName) return byName;
+
+  return {
+    id: routineEx.exerciseId ?? routineEx.id,
+    name: routineEx.name,
+    muscleGroup: "Custom",
+    secondaryMuscles: [],
+    equipment: "Custom",
+    difficulty: "beginner",
+    instructions:
+      routineEx.notes?.trim() ||
+      `Perform ${routineEx.targetSets} sets of ${routineEx.targetReps} with controlled tempo.`,
+    commonMistakes: [],
+    alternatives: [],
+    videoSearchQuery: `${routineEx.name} proper exercise form tutorial`,
+  };
 }
 
 export default function WorkoutPage() {
@@ -75,6 +110,14 @@ export default function WorkoutPage() {
   );
   const [editingRoutine, setEditingRoutine] =
     useState<WorkoutDayRoutine | null>(null);
+  const [addPanelOpen, setAddPanelOpen] = useState(false);
+  const [addMuscleFilter, setAddMuscleFilter] = useState("All");
+  const [addExerciseId, setAddExerciseId] = useState<string>("");
+  const [addCustomName, setAddCustomName] = useState("");
+  const [addSets, setAddSets] = useState("3");
+  const [addReps, setAddReps] = useState("10");
+  const [lastAddedExId, setLastAddedExId] = useState<string | null>(null);
+  const exerciseRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Rest timer state
   const [restSeconds, setRestSeconds] = useState(90);
@@ -157,16 +200,16 @@ export default function WorkoutPage() {
     const updated = dataset.workoutProgram.map((d) =>
       d.dayIndex === nextIdx
         ? {
-            ...d,
-            title: `${selectedRoutine.title} (Copy)`,
-            focus: selectedRoutine.focus,
-            estimatedDuration: selectedRoutine.estimatedDuration,
-            isRestDay: selectedRoutine.isRestDay,
-            exercises: selectedRoutine.exercises.map((ex) => ({
-              ...ex,
-              id: createUid("rex"),
-            })),
-          }
+          ...d,
+          title: `${selectedRoutine.title} (Copy)`,
+          focus: selectedRoutine.focus,
+          estimatedDuration: selectedRoutine.estimatedDuration,
+          isRestDay: selectedRoutine.isRestDay,
+          exercises: selectedRoutine.exercises.map((ex) => ({
+            ...ex,
+            id: createUid("rex"),
+          })),
+        }
         : d
     );
     saveWorkoutProgram(updated);
@@ -217,11 +260,10 @@ export default function WorkoutPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              tab === key
-                ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)]"
-                : "text-[var(--fp-muted)] hover:text-[var(--fp-text)]"
-            }`}
+            className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${tab === key
+              ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)]"
+              : "text-[var(--fp-muted)] hover:text-[var(--fp-text)]"
+              }`}
           >
             {label}
           </button>
@@ -245,11 +287,10 @@ export default function WorkoutPage() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSelectedDayIdx(day.dayIndex)}
-                  className={`min-h-[44px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                    active
-                      ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
-                      : "bg-[var(--fp-card)] text-[var(--fp-text)] border-[var(--fp-line)]"
-                  }`}
+                  className={`min-h-[44px] rounded-xl border text-xs font-bold transition-colors cursor-pointer ${active
+                    ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                    : "bg-[var(--fp-card)] text-[var(--fp-text)] border-[var(--fp-line)]"
+                    }`}
                 >
                   {day.shortLabel}
                 </button>
@@ -276,7 +317,16 @@ export default function WorkoutPage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => setEditingRoutine(structuredClone(selectedRoutine))}
+                    onClick={() => {
+                      setEditingRoutine(structuredClone(selectedRoutine));
+                      setAddPanelOpen(false);
+                      setAddMuscleFilter("All");
+                      setAddExerciseId(allExercises[0]?.id ?? "custom");
+                      setAddCustomName("");
+                      setAddSets("3");
+                      setAddReps("10");
+                      setLastAddedExId(null);
+                    }}
                   >
                     <Pencil className="h-3.5 w-3.5" /> Edit
                   </Button>
@@ -298,26 +348,55 @@ export default function WorkoutPage() {
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--fp-line)]">
-                  {selectedRoutine.exercises.map((ex, i) => (
-                    <div
-                      key={ex.id}
-                      className="py-2.5 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <span className="font-semibold">
-                          {i + 1}. {ex.name}
-                        </span>
-                        {ex.notes && (
-                          <p className="text-[11px] text-[var(--fp-muted)]">
-                            {ex.notes}
-                          </p>
-                        )}
-                      </div>
-                      <Badge variant="muted">
-                        {ex.targetSets} × {ex.targetReps}
-                      </Badge>
-                    </div>
-                  ))}
+                  {selectedRoutine.exercises.map((ex, i) => {
+                    const matched = findLibraryExercise(allExercises, ex);
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => setPreviewExercise(matched)}
+                        aria-label={`Inspect ${ex.name} form guide`}
+                        className="w-full py-2.5 px-1.5 -mx-1.5 rounded-xl flex items-center justify-between gap-2.5 text-left text-xs hover:bg-[var(--fp-card2)] transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-10 h-10 shrink-0 rounded-lg overflow-hidden bg-[var(--fp-card2)] border border-[var(--fp-line)] flex items-center justify-center">
+                            {matched.imageUrl ? (
+                              <Image
+                                src={matched.imageUrl}
+                                alt={ex.name}
+                                width={80}
+                                height={80}
+                                unoptimized
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Dumbbell className="h-4 w-4 text-[var(--fp-muted)]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <span className="font-semibold block truncate">
+                              {i + 1}. {ex.name}
+                            </span>
+                            {ex.notes ? (
+                              <p className="text-[11px] text-[var(--fp-muted)] truncate">
+                                {ex.notes}
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-[var(--fp-muted)] truncate">
+                                {matched.muscleGroup} · Tap for photos &amp; video
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Badge variant="muted">
+                            {ex.targetSets} × {ex.targetReps}
+                          </Badge>
+                          <ChevronRight className="h-4 w-4 text-[var(--fp-muted)]" />
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
@@ -568,11 +647,10 @@ export default function WorkoutPage() {
                     key={m}
                     type="button"
                     onClick={() => setMuscleFilter(m)}
-                    className={`shrink-0 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                      active
-                        ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
-                        : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
-                    }`}
+                    className={`shrink-0 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${active
+                      ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                      : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
+                      }`}
                   >
                     {m} · {count}
                   </button>
@@ -630,11 +708,10 @@ export default function WorkoutPage() {
                                 [ex.id]: idx,
                               }))
                             }
-                            className={`py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${
-                              frame === idx
-                                ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
-                                : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)]"
-                            }`}
+                            className={`py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${frame === idx
+                              ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                              : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)]"
+                              }`}
                           >
                             {idx === 0 ? "Start" : "End"}
                           </button>
@@ -828,7 +905,12 @@ export default function WorkoutPage() {
       {editingRoutine && (
         <Dialog
           open={true}
-          onOpenChange={(open) => !open && setEditingRoutine(null)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditingRoutine(null);
+              setAddPanelOpen(false);
+            }
+          }}
         >
           <DialogContent
             title={`Edit ${editingRoutine.dayName}`}
@@ -866,49 +948,228 @@ export default function WorkoutPage() {
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold">Exercises</span>
+                  <span className="text-xs font-bold">
+                    Exercises ({editingRoutine.exercises.length})
+                  </span>
                   <Button
                     size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      setEditingRoutine({
-                        ...editingRoutine,
-                        isRestDay: false,
-                        exercises: [
-                          ...editingRoutine.exercises,
-                          {
-                            id: createUid("rex"),
-                            name: allExercises[0]?.name ?? "Custom Exercise",
-                            targetSets: 3,
-                            targetReps: "10",
-                            restSeconds: 90,
-                          },
-                        ],
-                      })
-                    }
+                    variant={addPanelOpen ? "default" : "secondary"}
+                    onClick={() => {
+                      const nextOpen = !addPanelOpen;
+                      setAddPanelOpen(nextOpen);
+                      if (nextOpen && !addExerciseId) {
+                        setAddExerciseId(allExercises[0]?.id ?? "custom");
+                      }
+                    }}
                   >
                     <Plus className="h-3.5 w-3.5" /> Add
                   </Button>
                 </div>
 
+                {addPanelOpen && (() => {
+                  const pool =
+                    addMuscleFilter === "All"
+                      ? allExercises
+                      : allExercises.filter(
+                          (item) => item.muscleGroup === addMuscleFilter
+                        );
+                  const chosen =
+                    addExerciseId === "custom"
+                      ? undefined
+                      : pool.find((item) => item.id === addExerciseId) ??
+                        pool[0];
+                  const resolvedId =
+                    addExerciseId === "custom" ? "custom" : chosen?.id ?? "custom";
+
+                  return (
+                    <div className="fp-mini p-3 space-y-2.5 border-2 border-[var(--fp-accent)] bg-[var(--fp-card2)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[var(--fp-accent)]">
+                          Add exercise to {editingRoutine.dayName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAddPanelOpen(false)}
+                          className="text-[11px] font-semibold text-[var(--fp-muted)] hover:text-[var(--fp-text)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <Select
+                          aria-label="Filter muscle to add"
+                          value={addMuscleFilter}
+                          onChange={(e) => {
+                            const nextMuscle = e.target.value;
+                            setAddMuscleFilter(nextMuscle);
+                            const nextList =
+                              nextMuscle === "All"
+                                ? allExercises
+                                : allExercises.filter(
+                                    (item) => item.muscleGroup === nextMuscle
+                                  );
+                            setAddExerciseId(nextList[0]?.id ?? "custom");
+                          }}
+                        >
+                          {muscleGroups.map((m) => (
+                            <option key={m} value={m}>
+                              Muscle: {m}
+                            </option>
+                          ))}
+                        </Select>
+
+                        <Select
+                          aria-label="Choose exercise to add"
+                          value={resolvedId}
+                          onChange={(e) => setAddExerciseId(e.target.value)}
+                        >
+                          {pool.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name}
+                            </option>
+                          ))}
+                          <option value="custom">+ Custom exercise...</option>
+                        </Select>
+                      </div>
+
+                      {resolvedId === "custom" ? (
+                        <Input
+                          aria-label="Custom exercise name"
+                          placeholder="Enter custom exercise name..."
+                          value={addCustomName}
+                          onChange={(e) => setAddCustomName(e.target.value)}
+                        />
+                      ) : (
+                        chosen && (
+                          <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[var(--fp-card)] border border-[var(--fp-line)] text-xs">
+                            {chosen.imageUrl ? (
+                              <Image
+                                src={chosen.imageUrl}
+                                alt={chosen.name}
+                                width={72}
+                                height={72}
+                                unoptimized
+                                className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[var(--fp-card2)]"
+                              />
+                            ) : (
+                              <Dumbbell className="h-5 w-5 text-[var(--fp-muted)] shrink-0" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold truncate">
+                                {chosen.name}
+                              </div>
+                              <div className="text-[11px] text-[var(--fp-muted)] truncate">
+                                {chosen.muscleGroup} · {chosen.equipment}
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--fp-muted)] mb-1">
+                            Sets
+                          </label>
+                          <Input
+                            aria-label="New exercise sets"
+                            type="number"
+                            min="1"
+                            max="20"
+                            value={addSets}
+                            onChange={(e) => setAddSets(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-[var(--fp-muted)] mb-1">
+                            Reps / Duration
+                          </label>
+                          <Input
+                            aria-label="New exercise reps"
+                            value={addReps}
+                            onChange={(e) => setAddReps(e.target.value)}
+                            placeholder="e.g. 10"
+                          />
+                        </div>
+                      </div>
+
+                      <Button
+                        size="sm"
+                        className="w-full"
+                        onClick={() => {
+                          const newName =
+                            resolvedId === "custom"
+                              ? addCustomName.trim() || "Custom Exercise"
+                              : chosen?.name ?? "Custom Exercise";
+                          const newId = createUid("rex");
+                          const newEx: RoutineExercise = {
+                            id: newId,
+                            exerciseId:
+                              resolvedId === "custom" ? undefined : chosen?.id,
+                            name: newName,
+                            targetSets: Math.max(1, Number(addSets) || 3),
+                            targetReps: addReps.trim() || "10",
+                            restSeconds: 90,
+                          };
+                          setEditingRoutine({
+                            ...editingRoutine,
+                            isRestDay: false,
+                            exercises: [...editingRoutine.exercises, newEx],
+                          });
+                          setLastAddedExId(newId);
+                          setAddPanelOpen(false);
+                          setAddCustomName("");
+                          requestAnimationFrame(() => {
+                            exerciseRowRefs.current[newId]?.scrollIntoView({
+                              behavior: "smooth",
+                              block: "nearest",
+                            });
+                          });
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Exercise
+                      </Button>
+                    </div>
+                  );
+                })()}
+
                 {editingRoutine.exercises.map((ex, idx) => (
                   <div
                     key={ex.id}
-                    className="fp-mini p-2.5 space-y-2 border border-[var(--fp-line)]"
+                    ref={(el) => {
+                      exerciseRowRefs.current[ex.id] = el;
+                    }}
+                    className={`fp-mini p-2.5 space-y-2 border transition-colors ${
+                      lastAddedExId === ex.id
+                        ? "border-[var(--fp-accent)]"
+                        : "border-[var(--fp-line)]"
+                    }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <Input
+                        aria-label={`Exercise ${idx + 1} name`}
                         value={ex.name}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const matched = allExercises.find(
+                            (item) =>
+                              item.name.trim().toLowerCase() ===
+                              val.trim().toLowerCase()
+                          );
                           setEditingRoutine({
                             ...editingRoutine,
                             exercises: editingRoutine.exercises.map((x) =>
                               x.id === ex.id
-                                ? { ...x, name: e.target.value }
+                                ? {
+                                    ...x,
+                                    name: val,
+                                    exerciseId: matched?.id ?? undefined,
+                                  }
                                 : x
                             ),
-                          })
-                        }
+                          });
+                        }}
                       />
                       <button
                         type="button"
@@ -964,9 +1225,9 @@ export default function WorkoutPage() {
                             exercises: editingRoutine.exercises.map((x) =>
                               x.id === ex.id
                                 ? {
-                                    ...x,
-                                    targetSets: Number(e.target.value) || 1,
-                                  }
+                                  ...x,
+                                  targetSets: Number(e.target.value) || 1,
+                                }
                                 : x
                             ),
                           })
@@ -996,10 +1257,14 @@ export default function WorkoutPage() {
                 className="w-full"
                 onClick={() => {
                   const updated = dataset.workoutProgram.map((d) =>
-                    d.id === editingRoutine.id ? editingRoutine : d
+                    d.id === editingRoutine.id ||
+                    d.dayIndex === editingRoutine.dayIndex
+                      ? editingRoutine
+                      : d
                   );
                   saveWorkoutProgram(updated);
                   setEditingRoutine(null);
+                  setAddPanelOpen(false);
                 }}
               >
                 Save routine

@@ -327,7 +327,11 @@ export function FitplanProvider({ children }: { children: React.ReactNode }) {
           supabase.from("habits").select("*").eq("user_id", uid),
           supabase.from("habit_logs").select("*").eq("user_id", uid),
           supabase.from("workout_days").select("*").eq("user_id", uid),
-          supabase.from("workout_exercises").select("*").eq("user_id", uid),
+          supabase
+            .from("workout_exercises")
+            .select("*")
+            .eq("user_id", uid)
+            .order("sort_order", { ascending: true }),
         ]);
 
         const next = structuredClone(currentLocal);
