@@ -1,5 +1,7 @@
+import { createUid } from "@/lib/utils";
 import type {
   ExerciseLibraryItem,
+  RoutineExercise,
   WorkoutDayRoutine,
 } from "@/types/fitplan";
 
@@ -245,4 +247,108 @@ export function isPrimaryRoutineExerciseForCategory(
     routineLookup.get(ex.id)?.has(category) ||
       routineLookup.get(ex.name.trim().toLowerCase())?.has(category)
   );
+}
+
+export function getDefaultExerciseTargets(
+  exercise: Pick<ExerciseLibraryItem, "muscleGroup">
+): { targetSets: number; targetReps: string; restSeconds: number } {
+  if (exercise.muscleGroup === "Cardio") {
+    return { targetSets: 1, targetReps: "15 min", restSeconds: 60 };
+  }
+  if (exercise.muscleGroup === "Mobility") {
+    return { targetSets: 1, targetReps: "5–10 min", restSeconds: 60 };
+  }
+  if (exercise.muscleGroup === "Core") {
+    return { targetSets: 3, targetReps: "12", restSeconds: 60 };
+  }
+  return { targetSets: 3, targetReps: "10", restSeconds: 90 };
+}
+
+export function hasExerciseInRoutineDay(
+  day: WorkoutDayRoutine,
+  exercise: Pick<ExerciseLibraryItem, "id" | "name">
+): boolean {
+  const normalizedName = exercise.name.trim().toLowerCase();
+  return day.exercises.some(
+    (ex) =>
+      (ex.exerciseId && ex.exerciseId === exercise.id) ||
+      ex.name.trim().toLowerCase() === normalizedName
+  );
+}
+
+export function findRecommendedRoutineDayIndex(
+  workoutProgram: WorkoutDayRoutine[],
+  categories: WorkoutSplitCategory[],
+  preferredSplit?: "All" | WorkoutSplitCategory,
+  fallbackDayIndex = 0
+): number {
+  if (workoutProgram.length === 0) return fallbackDayIndex;
+
+  if (preferredSplit && preferredSplit !== "All") {
+    const byPreferred = workoutProgram.find(
+      (d) => inferCategoryFromRoutineTitle(d.title) === preferredSplit
+    );
+    if (byPreferred) return byPreferred.dayIndex;
+  }
+
+  for (const cat of categories) {
+    const byCategory = workoutProgram.find(
+      (d) => inferCategoryFromRoutineTitle(d.title) === cat
+    );
+    if (byCategory) return byCategory.dayIndex;
+  }
+
+  const fallbackDay = workoutProgram.find(
+    (d) => d.dayIndex === fallbackDayIndex
+  );
+  if (fallbackDay) return fallbackDay.dayIndex;
+
+  const firstTrainingDay = workoutProgram.find((d) => !d.isRestDay);
+  return firstTrainingDay?.dayIndex ?? workoutProgram[0].dayIndex;
+}
+
+export function addExerciseToWorkoutProgram(
+  program: WorkoutDayRoutine[],
+  targetDayIndex: number,
+  exercise: Pick<ExerciseLibraryItem, "id" | "name" | "muscleGroup">,
+  config?: {
+    targetSets?: number;
+    targetReps?: string;
+    restSeconds?: number;
+    notes?: string;
+  },
+  newId?: string
+): WorkoutDayRoutine[] {
+  const defaults = getDefaultExerciseTargets(exercise);
+  const parsedSets = Number(config?.targetSets);
+  const targetSets =
+    Number.isFinite(parsedSets) && parsedSets >= 1
+      ? Math.min(20, Math.round(parsedSets))
+      : defaults.targetSets;
+  const targetReps = config?.targetReps?.trim() || defaults.targetReps;
+  const restSeconds =
+    Number.isFinite(config?.restSeconds) && (config?.restSeconds ?? 0) >= 0
+      ? Math.round(config!.restSeconds!)
+      : defaults.restSeconds;
+
+  const routineExercise: RoutineExercise = {
+    id: newId ?? createUid("rex"),
+    exerciseId: exercise.id,
+    name: exercise.name,
+    targetSets,
+    targetReps,
+    restSeconds,
+    ...(config?.notes?.trim() ? { notes: config.notes.trim() } : {}),
+  };
+
+  return program.map((day) => {
+    if (day.dayIndex !== targetDayIndex) return day;
+    const isDefaultRestTitle = day.isRestDay && day.title.trim().toLowerCase() === "rest";
+    return {
+      ...day,
+      isRestDay: false,
+      title: isDefaultRestTitle ? "Custom Training" : day.title,
+      exercises: [...day.exercises, routineExercise],
+    };
+  });
 }

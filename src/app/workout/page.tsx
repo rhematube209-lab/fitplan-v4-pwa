@@ -43,8 +43,12 @@ import {
 import { ExercisePreviewDialog } from "@/components/workout/ExercisePreviewDialog";
 import { computeStrengthAnalytics } from "@/lib/analytics";
 import {
+  addExerciseToWorkoutProgram,
   buildRoutineCategoryLookup,
+  findRecommendedRoutineDayIndex,
+  getDefaultExerciseTargets,
   getExerciseWorkoutCategories,
+  hasExerciseInRoutineDay,
   isPrimaryRoutineExerciseForCategory,
   WORKOUT_SPLIT_CATEGORIES,
   type WorkoutSplitCategory,
@@ -120,6 +124,11 @@ export default function WorkoutPage() {
   const [equipFilter, setEquipFilter] = useState("All");
   const [previewExercise, setPreviewExercise] =
     useState<ExerciseLibraryItem | null>(null);
+  const [routinePickerEx, setRoutinePickerEx] =
+    useState<ExerciseLibraryItem | null>(null);
+  const [pickerDayIdx, setPickerDayIdx] = useState<number>(0);
+  const [pickerSets, setPickerSets] = useState("3");
+  const [pickerReps, setPickerReps] = useState("10");
 
   const hasActiveFilters =
     splitFilter !== "All" ||
@@ -146,6 +155,21 @@ export default function WorkoutPage() {
     }
     return map;
   }, [allExercises, routineCategoryLookup]);
+
+  const openAddRoutineDialog = (ex: ExerciseLibraryItem) => {
+    const cats = splitCategoriesByExId.get(ex.id) ?? [];
+    const recommendedDay = findRecommendedRoutineDayIndex(
+      dataset.workoutProgram,
+      cats,
+      splitFilter,
+      selectedDayIdx
+    );
+    const defaults = getDefaultExerciseTargets(ex);
+    setRoutinePickerEx(ex);
+    setPickerDayIdx(recommendedDay);
+    setPickerSets(String(defaults.targetSets));
+    setPickerReps(defaults.targetReps);
+  };
 
   const muscleCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -664,11 +688,10 @@ export default function WorkoutPage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => setSplitFilter(cat)}
-                    className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                      active
+                    className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${active
                         ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
                         : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
-                    }`}
+                      }`}
                   >
                     {cat}
                   </button>
@@ -793,25 +816,36 @@ export default function WorkoutPage() {
                       </div>
                     </button>
 
-                    <div className="pt-3 border-t border-[var(--fp-line)]/70 flex items-center justify-between gap-3">
+                    <div className="pt-3 border-t border-[var(--fp-line)]/70 flex items-center justify-between gap-2">
                       <a
                         href={videoHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fp-accent)] hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fp-accent)] hover:underline shrink-0"
                       >
                         <Play className="h-3.5 w-3.5 fill-current" />
                         Short Video
                         <ExternalLink className="h-3 w-3" />
                       </a>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewExercise(ex)}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--fp-muted)] hover:text-[var(--fp-text)] cursor-pointer"
-                      >
-                        Form guide
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openAddRoutineDialog(ex)}
+                          aria-label={`Add ${ex.name} to weekly routine`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--fp-accent)] hover:underline cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewExercise(ex)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[var(--fp-muted)] hover:text-[var(--fp-text)] cursor-pointer"
+                        >
+                          Form guide
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </Card>
                 );
@@ -1010,13 +1044,13 @@ export default function WorkoutPage() {
                     addMuscleFilter === "All"
                       ? allExercises
                       : allExercises.filter(
-                          (item) => item.muscleGroup === addMuscleFilter
-                        );
+                        (item) => item.muscleGroup === addMuscleFilter
+                      );
                   const chosen =
                     addExerciseId === "custom"
                       ? undefined
                       : pool.find((item) => item.id === addExerciseId) ??
-                        pool[0];
+                      pool[0];
                   const resolvedId =
                     addExerciseId === "custom" ? "custom" : chosen?.id ?? "custom";
 
@@ -1046,8 +1080,8 @@ export default function WorkoutPage() {
                               nextMuscle === "All"
                                 ? allExercises
                                 : allExercises.filter(
-                                    (item) => item.muscleGroup === nextMuscle
-                                  );
+                                  (item) => item.muscleGroup === nextMuscle
+                                );
                             setAddExerciseId(nextList[0]?.id ?? "custom");
                           }}
                         >
@@ -1179,11 +1213,10 @@ export default function WorkoutPage() {
                     ref={(el) => {
                       exerciseRowRefs.current[ex.id] = el;
                     }}
-                    className={`fp-mini p-2.5 space-y-2 border transition-colors ${
-                      lastAddedExId === ex.id
+                    className={`fp-mini p-2.5 space-y-2 border transition-colors ${lastAddedExId === ex.id
                         ? "border-[var(--fp-accent)]"
                         : "border-[var(--fp-line)]"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-1.5">
                       <Input
@@ -1201,10 +1234,10 @@ export default function WorkoutPage() {
                             exercises: editingRoutine.exercises.map((x) =>
                               x.id === ex.id
                                 ? {
-                                    ...x,
-                                    name: val,
-                                    exerciseId: matched?.id ?? undefined,
-                                  }
+                                  ...x,
+                                  name: val,
+                                  exerciseId: matched?.id ?? undefined,
+                                }
                                 : x
                             ),
                           });
@@ -1297,7 +1330,7 @@ export default function WorkoutPage() {
                 onClick={() => {
                   const updated = dataset.workoutProgram.map((d) =>
                     d.id === editingRoutine.id ||
-                    d.dayIndex === editingRoutine.dayIndex
+                      d.dayIndex === editingRoutine.dayIndex
                       ? editingRoutine
                       : d
                   );
@@ -1313,6 +1346,126 @@ export default function WorkoutPage() {
         </Dialog>
       )}
 
+      {/* Add Exercise to Weekly Plan Dialog */}
+      {routinePickerEx && (() => {
+        const selectedTargetDay =
+          dataset.workoutProgram.find((d) => d.dayIndex === pickerDayIdx) ??
+          dataset.workoutProgram[0];
+        const alreadyInTarget = selectedTargetDay
+          ? hasExerciseInRoutineDay(selectedTargetDay, routinePickerEx)
+          : false;
+
+        return (
+          <Dialog
+            open={true}
+            onOpenChange={(open) => !open && setRoutinePickerEx(null)}
+          >
+            <DialogContent
+              title="Add to weekly plan"
+              subtitle={`${routinePickerEx.name} · ${routinePickerEx.muscleGroup}`}
+            >
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="library-routine-day"
+                    className="block text-xs font-semibold"
+                  >
+                    Training day
+                  </label>
+                  <Select
+                    id="library-routine-day"
+                    aria-label="Select training day"
+                    value={String(pickerDayIdx)}
+                    onChange={(e) => setPickerDayIdx(Number(e.target.value))}
+                  >
+                    {dataset.workoutProgram.map((day) => {
+                      const inPlan = hasExerciseInRoutineDay(day, routinePickerEx);
+                      return (
+                        <option key={day.id} value={String(day.dayIndex)}>
+                          {day.shortLabel} · {day.title}
+                          {inPlan ? " (in plan)" : ""}
+                        </option>
+                      );
+                    })}
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="library-routine-sets"
+                      className="block text-xs font-semibold"
+                    >
+                      Sets
+                    </label>
+                    <Input
+                      id="library-routine-sets"
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={pickerSets}
+                      onChange={(e) => setPickerSets(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="library-routine-reps"
+                      className="block text-xs font-semibold"
+                    >
+                      Reps / duration
+                    </label>
+                    <Input
+                      id="library-routine-reps"
+                      value={pickerReps}
+                      onChange={(e) => setPickerReps(e.target.value)}
+                      placeholder="e.g. 10 or 15 min"
+                    />
+                  </div>
+                </div>
+
+                {(alreadyInTarget || selectedTargetDay?.isRestDay) && (
+                  <p className="text-xs text-[var(--fp-muted)] rounded-xl bg-[var(--fp-card2)]/70 px-3 py-2">
+                    {alreadyInTarget
+                      ? `${selectedTargetDay?.dayName} already includes this exercise — adding another entry.`
+                      : `${selectedTargetDay?.dayName} is currently a Rest day — adding will activate it for training.`}
+                  </p>
+                )}
+
+                <Button
+                  className="w-full"
+                  disabled={!selectedTargetDay}
+                  onClick={() => {
+                    if (!selectedTargetDay) return;
+                    const updated = addExerciseToWorkoutProgram(
+                      dataset.workoutProgram,
+                      selectedTargetDay.dayIndex,
+                      routinePickerEx,
+                      {
+                        targetSets: Number(pickerSets),
+                        targetReps: pickerReps,
+                      }
+                    );
+                    saveWorkoutProgram(updated, true);
+                    setSelectedDayIdx(selectedTargetDay.dayIndex);
+                    const updatedDay = updated.find(
+                      (d) => d.dayIndex === selectedTargetDay.dayIndex
+                    );
+                    showToast(
+                      `Added ${routinePickerEx.name} to ${selectedTargetDay.shortLabel} · ${updatedDay?.title ?? selectedTargetDay.title}`
+                    );
+                    setRoutinePickerEx(null);
+                  }}
+                >
+                  <Plus className="h-4 w-4" />
+                  Add to {selectedTargetDay?.shortLabel} ·{" "}
+                  {selectedTargetDay?.title}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        );
+      })()}
+
       {/* Exercise Form & Demonstration Preview Modal */}
       <ExercisePreviewDialog
         exercise={previewExercise}
@@ -1321,6 +1474,10 @@ export default function WorkoutPage() {
             ? splitCategoriesByExId.get(previewExercise.id)
             : undefined
         }
+        onAddToRoutine={(ex) => {
+          setPreviewExercise(null);
+          openAddRoutineDialog(ex);
+        }}
         onClose={() => setPreviewExercise(null)}
       />
     </div>

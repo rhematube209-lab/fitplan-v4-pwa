@@ -117,9 +117,24 @@ test.describe("FITPLAN full-stack user journeys", () => {
     await page.getByRole("button", { name: /Form guide/i }).first().click();
     await expect(page.getByText(/How to perform/i)).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
+
+    await page.getByPlaceholder(/Search exercises/i).fill("Cable chest fly");
+    await expect(page.getByText("Cable chest fly").first()).toBeVisible();
+    await page
+      .getByRole("button", { name: "Add Cable chest fly to weekly routine" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Add to weekly plan" })
+    ).toBeVisible();
+    await page.getByLabel("Select training day").selectOption("3");
+    await page.getByRole("button", { name: /Add to Thu/i }).click();
+    await expect(page.getByText(/Added Cable chest fly to Thu/i)).toBeVisible();
+
     await page.getByPlaceholder(/Search exercises/i).fill("");
 
     await page.getByRole("button", { name: "Weekly Plan" }).click();
+    await page.getByRole("tab", { name: "Thu" }).click();
+    await expect(page.getByText(/Cable chest fly/i).first()).toBeVisible();
     await page.getByRole("tab", { name: "Mon" }).click();
 
     // Clicking an exercise in Weekly Plan opens the form photos & short video card

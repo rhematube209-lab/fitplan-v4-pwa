@@ -2,7 +2,8 @@
 
 import React from "react";
 import Image from "next/image";
-import { ExternalLink, Play } from "lucide-react";
+import { ExternalLink, Play, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import type { WorkoutSplitCategory } from "@/lib/exercise-categories";
 import { getExerciseVideoHref } from "@/lib/exercise-media";
@@ -11,10 +12,12 @@ import type { ExerciseLibraryItem } from "@/types/fitplan";
 export function ExercisePreviewDialog({
   exercise,
   categories,
+  onAddToRoutine,
   onClose,
 }: {
   exercise: ExerciseLibraryItem | null;
   categories?: WorkoutSplitCategory[];
+  onAddToRoutine?: (exercise: ExerciseLibraryItem) => void;
   onClose: () => void;
 }) {
   if (!exercise) return null;
@@ -110,15 +113,27 @@ export function ExercisePreviewDialog({
             </div>
           )}
 
-          <a
-            href={getExerciseVideoHref(exercise)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
-          >
-            <Play className="h-4 w-4 fill-current" /> Watch Short Form Video
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          <div className="space-y-2 pt-1">
+            {onAddToRoutine && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                onClick={() => onAddToRoutine(exercise)}
+              >
+                <Plus className="h-4 w-4" /> Add to Weekly Plan
+              </Button>
+            )}
+            <a
+              href={getExerciseVideoHref(exercise)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
+            >
+              <Play className="h-4 w-4 fill-current" /> Watch Short Form Video
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
