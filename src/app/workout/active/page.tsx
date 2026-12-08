@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Check,
   CheckCircle2,
+  Dumbbell,
+  ExternalLink,
   Pause,
   Play,
   Plus,
@@ -20,10 +23,15 @@ import { Card, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/progress";
+import { ExercisePreviewDialog } from "@/components/workout/ExercisePreviewDialog";
 import { getPreviousExercisePerformance } from "@/lib/analytics";
+import {
+  findLibraryExercise,
+  getExerciseVideoHref,
+} from "@/lib/exercise-media";
 import { fromInputWeight, toDisplayWeight } from "@/lib/nutrition";
 import { createUid } from "@/lib/utils";
-import type { WorkoutSession } from "@/types/fitplan";
+import type { ExerciseLibraryItem, WorkoutSession } from "@/types/fitplan";
 
 export default function ActiveWorkoutPage() {
   const router = useRouter();
@@ -53,6 +61,8 @@ export default function ActiveWorkoutPage() {
   );
   const [completedSummary, setCompletedSummary] =
     useState<WorkoutSession | null>(null);
+  const [previewExercise, setPreviewExercise] =
+    useState<ExerciseLibraryItem | null>(null);
 
   const weightUnit = dataset.preferences.weightUnit;
 
@@ -275,6 +285,8 @@ export default function ActiveWorkoutPage() {
 
       {/* Exercises & Set Rows */}
       {activeWorkout.exercises.map((ex) => {
+        const matched = findLibraryExercise(allExercises, ex);
+        const videoHref = getExerciseVideoHref(matched);
         const prev = getPreviousExercisePerformance(
           dataset.workoutSessions,
           ex.name,
@@ -284,18 +296,52 @@ export default function ActiveWorkoutPage() {
         return (
           <Card key={ex.id} className="space-y-3">
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <CardTitle>{ex.name}</CardTitle>
-                <div className="text-[11px] text-[var(--fp-muted)]">
-                  Target: {ex.targetReps} · Rest {ex.restSeconds}s
-                </div>
-                {prev && (
-                  <div className="text-[11px] text-[var(--fp-accent)] mt-0.5">
-                    Previous ({prev.date}): {prev.summary}
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewExercise(matched)}
+                  aria-label={`Inspect ${ex.name} form photos`}
+                  className="w-12 h-12 shrink-0 rounded-xl overflow-hidden bg-[var(--fp-card2)] border border-[var(--fp-line)] flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  {matched.imageUrl ? (
+                    <Image
+                      src={matched.imageUrl}
+                      alt={ex.name}
+                      width={96}
+                      height={96}
+                      unoptimized
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Dumbbell className="h-5 w-5 text-[var(--fp-muted)]" />
+                  )}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <CardTitle className="leading-snug">{ex.name}</CardTitle>
+                    <a
+                      href={videoHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Watch ${ex.name} short video`}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--fp-accent-soft)] text-[var(--fp-accent)] text-[11px] font-semibold hover:underline shrink-0"
+                    >
+                      <Play className="h-2.5 w-2.5 fill-current" />
+                      <span>Video</span>
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </a>
                   </div>
-                )}
+                  <div className="text-[11px] text-[var(--fp-muted)] mt-0.5">
+                    Target: {ex.targetReps} · Rest {ex.restSeconds}s
+                  </div>
+                  {prev && (
+                    <div className="text-[11px] text-[var(--fp-accent)] mt-0.5">
+                      Previous ({prev.date}): {prev.summary}
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -601,6 +647,11 @@ export default function ActiveWorkoutPage() {
           </DialogContent>
         </Dialog>
       )}
+
+      <ExercisePreviewDialog
+        exercise={previewExercise}
+        onClose={() => setPreviewExercise(null)}
+      />
     </div>
   );
 }

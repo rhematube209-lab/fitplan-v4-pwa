@@ -1,9 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_V4_WORKOUT_PROGRAM } from "@/data/defaults";
 import { SYSTEM_EXERCISES } from "@/data/exercises";
+import {
+  buildRoutineCategoryLookup,
+  getExerciseWorkoutCategories,
+  WORKOUT_SPLIT_CATEGORIES,
+} from "@/lib/exercise-categories";
 
 describe("Exercise Library catalog, images, and short video links", () => {
+  it("categorizes every exercise into Upper A, Lower A, Push/Pull Mix, Cardio, Upper B, or Lower B", () => {
+    const lookup = buildRoutineCategoryLookup(DEFAULT_V4_WORKOUT_PROGRAM);
+    const counts = new Map<string, number>();
+
+    for (const ex of SYSTEM_EXERCISES) {
+      const cats = getExerciseWorkoutCategories(ex, lookup);
+      expect(
+        cats.length,
+        `Exercise "${ex.name}" has no workout category`
+      ).toBeGreaterThan(0);
+      for (const c of cats) {
+        counts.set(c, (counts.get(c) ?? 0) + 1);
+      }
+    }
+
+    for (const category of WORKOUT_SPLIT_CATEGORIES) {
+      expect(
+        counts.get(category) ?? 0,
+        `Workout category "${category}" should be populated`
+      ).toBeGreaterThanOrEqual(10);
+    }
+  });
   it("contains at least 10 best exercises in every muscle group", () => {
     const counts = new Map<string, number>();
     for (const ex of SYSTEM_EXERCISES) {

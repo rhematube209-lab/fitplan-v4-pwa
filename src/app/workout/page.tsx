@@ -12,7 +12,6 @@ import {
   Copy,
   Dumbbell,
   ExternalLink,
-  Eye,
   Pencil,
   Play,
   Plus,
@@ -20,6 +19,7 @@ import {
   Search,
   Timer,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Bar,
@@ -40,7 +40,19 @@ import {
   STEP_PROGRESSION_MILESTONES,
   TRAINING_RULES,
 } from "@/data/defaults";
+import { ExercisePreviewDialog } from "@/components/workout/ExercisePreviewDialog";
 import { computeStrengthAnalytics } from "@/lib/analytics";
+import {
+  buildRoutineCategoryLookup,
+  getExerciseWorkoutCategories,
+  isPrimaryRoutineExerciseForCategory,
+  WORKOUT_SPLIT_CATEGORIES,
+  type WorkoutSplitCategory,
+} from "@/lib/exercise-categories";
+import {
+  findLibraryExercise,
+  getExerciseVideoHref,
+} from "@/lib/exercise-media";
 import { formatWeight, toDisplayWeight } from "@/lib/nutrition";
 import { getDayIndexMonSun } from "@/lib/sleep";
 import { createUid } from "@/lib/utils";
@@ -49,45 +61,6 @@ import type {
   RoutineExercise,
   WorkoutDayRoutine,
 } from "@/types/fitplan";
-
-function getExerciseVideoHref(ex: ExerciseLibraryItem): string {
-  return (
-    ex.videoUrl ||
-    `https://www.youtube.com/results?search_query=${encodeURIComponent(
-      ex.videoSearchQuery
-    )}`
-  );
-}
-
-function findLibraryExercise(
-  catalog: ExerciseLibraryItem[],
-  routineEx: RoutineExercise
-): ExerciseLibraryItem {
-  if (routineEx.exerciseId) {
-    const byId = catalog.find((item) => item.id === routineEx.exerciseId);
-    if (byId) return byId;
-  }
-  const normalized = routineEx.name.trim().toLowerCase();
-  const byName = catalog.find(
-    (item) => item.name.trim().toLowerCase() === normalized
-  );
-  if (byName) return byName;
-
-  return {
-    id: routineEx.exerciseId ?? routineEx.id,
-    name: routineEx.name,
-    muscleGroup: "Custom",
-    secondaryMuscles: [],
-    equipment: "Custom",
-    difficulty: "beginner",
-    instructions:
-      routineEx.notes?.trim() ||
-      `Perform ${routineEx.targetSets} sets of ${routineEx.targetReps} with controlled tempo.`,
-    commonMistakes: [],
-    alternatives: [],
-    videoSearchQuery: `${routineEx.name} proper exercise form tutorial`,
-  };
-}
 
 export default function WorkoutPage() {
   const router = useRouter();
@@ -140,13 +113,39 @@ export default function WorkoutPage() {
     return () => clearInterval(id);
   }, [deadline, showToast]);
 
-  // Exercise library search, filters, photo frames & modal preview
+  // Exercise library search, filters & modal preview
   const [exQuery, setExQuery] = useState("");
+  const [splitFilter, setSplitFilter] = useState<"All" | WorkoutSplitCategory>("All");
   const [muscleFilter, setMuscleFilter] = useState("All");
   const [equipFilter, setEquipFilter] = useState("All");
-  const [activeFrameByEx, setActiveFrameByEx] = useState<Record<string, 0 | 1>>({});
   const [previewExercise, setPreviewExercise] =
     useState<ExerciseLibraryItem | null>(null);
+
+  const hasActiveFilters =
+    splitFilter !== "All" ||
+    muscleFilter !== "All" ||
+    equipFilter !== "All" ||
+    exQuery.trim() !== "";
+
+  const resetLibraryFilters = () => {
+    setSplitFilter("All");
+    setMuscleFilter("All");
+    setEquipFilter("All");
+    setExQuery("");
+  };
+
+  const routineCategoryLookup = useMemo(
+    () => buildRoutineCategoryLookup(dataset.workoutProgram),
+    [dataset.workoutProgram]
+  );
+
+  const splitCategoriesByExId = useMemo(() => {
+    const map = new Map<string, WorkoutSplitCategory[]>();
+    for (const ex of allExercises) {
+      map.set(ex.id, getExerciseWorkoutCategories(ex, routineCategoryLookup));
+    }
+    return map;
+  }, [allExercises, routineCategoryLookup]);
 
   const muscleCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -167,7 +166,9 @@ export default function WorkoutPage() {
 
   const filteredExercises = useMemo(() => {
     const q = exQuery.trim().toLowerCase();
-    return allExercises.filter((e) => {
+    const list = allExercises.filter((e) => {
+      const exCats = splitCategoriesByExId.get(e.id) ?? [];
+      if (splitFilter !== "All" && !exCats.includes(splitFilter)) return false;
       if (muscleFilter !== "All" && e.muscleGroup !== muscleFilter) return false;
       if (equipFilter !== "All" && e.equipment !== equipFilter) return false;
       if (
@@ -175,13 +176,44 @@ export default function WorkoutPage() {
         !e.name.toLowerCase().includes(q) &&
         !e.muscleGroup.toLowerCase().includes(q) &&
         !e.equipment.toLowerCase().includes(q) &&
-        !e.secondaryMuscles.some((m) => m.toLowerCase().includes(q))
+        !e.secondaryMuscles.some((m) => m.toLowerCase().includes(q)) &&
+        !exCats.some((c) => c.toLowerCase().includes(q))
       ) {
         return false;
       }
       return true;
     });
-  }, [allExercises, exQuery, muscleFilter, equipFilter]);
+
+    if (splitFilter !== "All") {
+      return [...list].sort((a, b) => {
+        const aPrimary = isPrimaryRoutineExerciseForCategory(
+          a,
+          splitFilter,
+          routineCategoryLookup
+        )
+          ? 0
+          : 1;
+        const bPrimary = isPrimaryRoutineExerciseForCategory(
+          b,
+          splitFilter,
+          routineCategoryLookup
+        )
+          ? 0
+          : 1;
+        return aPrimary - bPrimary;
+      });
+    }
+
+    return list;
+  }, [
+    allExercises,
+    exQuery,
+    splitFilter,
+    muscleFilter,
+    equipFilter,
+    splitCategoriesByExId,
+    routineCategoryLookup,
+  ]);
 
   const analytics = useMemo(
     () => computeStrengthAnalytics(dataset.workoutSessions, allExercises),
@@ -217,7 +249,7 @@ export default function WorkoutPage() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-[26px] font-bold tracking-tight">Workout</h1>
@@ -597,18 +629,54 @@ export default function WorkoutPage() {
       )}
 
       {tab === "library" && (
-        <div className="space-y-3 min-w-0">
-          <Card className="space-y-3">
+        <div className="space-y-4 min-w-0">
+          <Card className="p-4 sm:p-5 space-y-3.5">
             <div className="relative">
               <Input
-                placeholder="Search exercises or muscle group..."
+                placeholder="Search exercises..."
                 value={exQuery}
                 onChange={(e) => setExQuery(e.target.value)}
-                className="pl-9"
+                className="pl-10 pr-9"
               />
-              <Search className="h-4 w-4 text-[var(--fp-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="h-4 w-4 text-[var(--fp-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {exQuery && (
+                <button
+                  type="button"
+                  onClick={() => setExQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[var(--fp-muted)] hover:text-[var(--fp-text)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+
+            <div
+              role="group"
+              aria-label="Filter by workout category"
+              className="flex items-center gap-2 overflow-x-auto sm:flex-wrap pb-0.5"
+            >
+              {(["All", ...WORKOUT_SPLIT_CATEGORIES] as const).map((cat) => {
+                const active = splitFilter === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSplitFilter(cat)}
+                    className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                        : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <Select
                 aria-label="Filter by muscle group"
                 value={muscleFilter}
@@ -616,11 +684,9 @@ export default function WorkoutPage() {
               >
                 {muscleGroups.map((m) => (
                   <option key={m} value={m}>
-                    Muscle: {m} (
                     {m === "All"
-                      ? allExercises.length
-                      : muscleCounts.get(m) ?? 0}
-                    )
+                      ? `All muscles (${allExercises.length})`
+                      : `${m} (${muscleCounts.get(m) ?? 0})`}
                   </option>
                 ))}
               </Select>
@@ -631,154 +697,127 @@ export default function WorkoutPage() {
               >
                 {equipmentTypes.map((eq) => (
                   <option key={eq} value={eq}>
-                    Equipment: {eq}
+                    {eq === "All" ? "All equipment" : eq}
                   </option>
                 ))}
               </Select>
             </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {muscleGroups.map((m) => {
-                const count =
-                  m === "All" ? allExercises.length : muscleCounts.get(m) ?? 0;
-                const active = muscleFilter === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setMuscleFilter(m)}
-                    className={`shrink-0 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${active
-                      ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
-                      : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
-                      }`}
-                  >
-                    {m} · {count}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="text-xs text-[var(--fp-muted)]">
-              Showing {filteredExercises.length} of {allExercises.length}{" "}
-              exercises
-            </div>
           </Card>
 
-          {filteredExercises.map((ex) => {
-            const frame = activeFrameByEx[ex.id] ?? 0;
-            const currentImg =
-              frame === 1 && ex.secondaryImageUrl
-                ? ex.secondaryImageUrl
-                : ex.imageUrl;
-            const videoHref = getExerciseVideoHref(ex);
+          <div className="flex items-center justify-between gap-2 px-1 text-xs text-[var(--fp-muted)]">
+            <span>
+              Showing {filteredExercises.length} of {allExercises.length}{" "}
+              exercises{splitFilter !== "All" ? ` · ${splitFilter}` : ""}
+            </span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetLibraryFilters}
+                className="font-semibold text-[var(--fp-accent)] hover:underline cursor-pointer"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
 
-            return (
-              <Card key={ex.id} className="space-y-2.5">
-                <div className="flex items-start gap-3">
-                  <div className="w-24 sm:w-28 shrink-0 space-y-1.5">
+          {filteredExercises.length === 0 ? (
+            <Card className="py-12 px-6 text-center space-y-3">
+              <div className="text-sm font-semibold">
+                No exercises match those filters
+              </div>
+              <p className="text-xs text-[var(--fp-muted)]">
+                Try clearing a filter or searching by muscle group or equipment.
+              </p>
+              <div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={resetLibraryFilters}
+                >
+                  Reset filters
+                </Button>
+              </div>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {filteredExercises.map((ex) => {
+                const videoHref = getExerciseVideoHref(ex);
+                const exSplitCategories = splitCategoriesByExId.get(ex.id) ?? [];
+
+                return (
+                  <Card
+                    key={ex.id}
+                    className="p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+                  >
                     <button
                       type="button"
                       onClick={() => setPreviewExercise(ex)}
-                      aria-label={`Preview ${ex.name} form images`}
-                      className="w-full h-20 sm:h-24 rounded-xl overflow-hidden bg-[var(--fp-card2)] border border-[var(--fp-line)] flex items-center justify-center cursor-pointer hover:opacity-95 transition-opacity"
+                      aria-label={`Open ${ex.name} form guide`}
+                      className="w-full text-left flex items-start gap-3.5 group cursor-pointer"
                     >
-                      {currentImg ? (
-                        <Image
-                          src={currentImg}
-                          alt={`${ex.name} ${frame === 1 ? "finish" : "start"} position`}
-                          width={320}
-                          height={240}
-                          unoptimized
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Dumbbell className="h-6 w-6 text-[var(--fp-muted)]" />
-                      )}
-                    </button>
-                    {ex.imageUrl && ex.secondaryImageUrl && (
-                      <div className="grid grid-cols-2 gap-1">
-                        {([0, 1] as const).map((idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() =>
-                              setActiveFrameByEx((prev) => ({
-                                ...prev,
-                                [ex.id]: idx,
-                              }))
-                            }
-                            className={`py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer ${frame === idx
-                              ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
-                              : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)]"
-                              }`}
-                          >
-                            {idx === 0 ? "Start" : "End"}
-                          </button>
-                        ))}
+                      <div className="w-[76px] h-[76px] shrink-0 rounded-2xl overflow-hidden bg-[var(--fp-card2)] border border-[var(--fp-line)] flex items-center justify-center">
+                        {ex.imageUrl ? (
+                          <Image
+                            src={ex.imageUrl}
+                            alt={ex.name}
+                            width={240}
+                            height={240}
+                            unoptimized
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Dumbbell className="h-5 w-5 text-[var(--fp-muted)]" />
+                        )}
                       </div>
-                    )}
-                  </div>
 
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm font-bold leading-snug">
-                        {ex.name}
-                      </h3>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <h3 className="text-[15px] font-bold leading-snug text-[var(--fp-text)] group-hover:text-[var(--fp-accent)] transition-colors line-clamp-2">
+                          {ex.name}
+                        </h3>
+                        <p className="text-xs text-[var(--fp-muted)] truncate">
+                          {ex.muscleGroup} · {ex.equipment}
+                        </p>
+                        {exSplitCategories.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {exSplitCategories.map((cat) => (
+                              <span
+                                key={cat}
+                                className="px-2 py-0.5 rounded-md bg-[var(--fp-accent-soft)] text-[var(--fp-accent)] text-[10px] font-semibold"
+                              >
+                                {cat}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="pt-3 border-t border-[var(--fp-line)]/70 flex items-center justify-between gap-3">
                       <a
                         href={videoHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--fp-accent)]/12 text-xs font-semibold text-[var(--fp-accent)] hover:underline shrink-0"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--fp-accent)] hover:underline"
                       >
-                        <Play className="h-3 w-3 fill-current" />
+                        <Play className="h-3.5 w-3.5 fill-current" />
                         Short Video
                         <ExternalLink className="h-3 w-3" />
                       </a>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewExercise(ex)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[var(--fp-muted)] hover:text-[var(--fp-text)] cursor-pointer"
+                      >
+                        Form guide
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge>{ex.muscleGroup}</Badge>
-                      <Badge variant="muted">{ex.equipment}</Badge>
-                      <Badge variant="muted">{ex.difficulty}</Badge>
-                    </div>
-
-                    <p className="text-xs text-[var(--fp-text)] leading-relaxed">
-                      {ex.instructions}
-                    </p>
-                  </div>
-                </div>
-
-                {ex.secondaryMuscles.length > 0 && (
-                  <div className="text-[11px] text-[var(--fp-muted)]">
-                    <strong>Secondary:</strong> {ex.secondaryMuscles.join(", ")}
-                  </div>
-                )}
-                {ex.commonMistakes.length > 0 && (
-                  <div className="text-[11px] text-[var(--fp-muted)]">
-                    <strong>Avoid:</strong> {ex.commonMistakes.join(" · ")}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--fp-line)]">
-                  {ex.alternatives.length > 0 ? (
-                    <div className="text-[11px] text-[var(--fp-muted)] min-w-0">
-                      <strong>Alternatives:</strong>{" "}
-                      {ex.alternatives.join(", ")}
-                    </div>
-                  ) : (
-                    <span />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setPreviewExercise(ex)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--fp-text)] hover:text-[var(--fp-accent)] cursor-pointer shrink-0"
-                  >
-                    <Eye className="h-3.5 w-3.5" /> Form photos
-                  </button>
-                </div>
-              </Card>
-            );
-          })}
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1275,96 +1314,15 @@ export default function WorkoutPage() {
       )}
 
       {/* Exercise Form & Demonstration Preview Modal */}
-      {previewExercise && (
-        <Dialog
-          open={true}
-          onOpenChange={(open) => !open && setPreviewExercise(null)}
-        >
-          <DialogContent
-            title={previewExercise.name}
-            subtitle={`${previewExercise.muscleGroup} · ${previewExercise.equipment} · ${previewExercise.difficulty}`}
-          >
-            <div className="space-y-3">
-              {(previewExercise.imageUrl || previewExercise.secondaryImageUrl) && (
-                <div className="grid grid-cols-2 gap-2">
-                  {previewExercise.imageUrl && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--fp-muted)]">
-                        Start position
-                      </div>
-                      <Image
-                        src={previewExercise.imageUrl}
-                        alt={`${previewExercise.name} start position`}
-                        width={480}
-                        height={360}
-                        unoptimized
-                        className="w-full aspect-[4/3] object-cover rounded-xl border border-[var(--fp-line)] bg-[var(--fp-card2)]"
-                      />
-                    </div>
-                  )}
-                  {previewExercise.secondaryImageUrl && (
-                    <div className="space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--fp-muted)]">
-                        End / peak position
-                      </div>
-                      <Image
-                        src={previewExercise.secondaryImageUrl}
-                        alt={`${previewExercise.name} finish position`}
-                        width={480}
-                        height={360}
-                        unoptimized
-                        className="w-full aspect-[4/3] object-cover rounded-xl border border-[var(--fp-line)] bg-[var(--fp-card2)]"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="space-y-1">
-                <div className="text-xs font-bold">How to perform</div>
-                <p className="text-xs text-[var(--fp-text)] leading-relaxed">
-                  {previewExercise.instructions}
-                </p>
-              </div>
-
-              {previewExercise.secondaryMuscles.length > 0 && (
-                <div className="text-xs text-[var(--fp-muted)]">
-                  <strong>Secondary muscles:</strong>{" "}
-                  {previewExercise.secondaryMuscles.join(", ")}
-                </div>
-              )}
-
-              {previewExercise.commonMistakes.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-xs font-bold">Common mistakes to avoid</div>
-                  <ul className="list-disc pl-4 space-y-0.5 text-xs text-[var(--fp-muted)]">
-                    {previewExercise.commonMistakes.map((m) => (
-                      <li key={m}>{m}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {previewExercise.alternatives.length > 0 && (
-                <div className="text-xs text-[var(--fp-muted)]">
-                  <strong>Alternatives:</strong>{" "}
-                  {previewExercise.alternatives.join(", ")}
-                </div>
-              )}
-
-              <a
-                href={getExerciseVideoHref(previewExercise)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 min-h-[42px] rounded-xl bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] text-xs font-bold hover:opacity-95 transition-opacity"
-              >
-                <Play className="h-4 w-4 fill-current" /> Watch Short Form Video
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      <ExercisePreviewDialog
+        exercise={previewExercise}
+        categories={
+          previewExercise
+            ? splitCategoriesByExId.get(previewExercise.id)
+            : undefined
+        }
+        onClose={() => setPreviewExercise(null)}
+      />
     </div>
   );
 }

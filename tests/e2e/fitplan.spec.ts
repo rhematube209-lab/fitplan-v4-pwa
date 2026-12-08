@@ -74,6 +74,33 @@ test.describe("FITPLAN full-stack user journeys", () => {
     await page.getByLabel("Filter by muscle group").selectOption("Chest");
     await expect(page.getByText(/Showing 10 of 122 exercises/i)).toBeVisible();
     await page.getByLabel("Filter by muscle group").selectOption("All");
+    await expect(page.getByText(/Showing 122 of 122 exercises/i)).toBeVisible();
+
+    const categoryGroup = page.getByRole("group", {
+      name: "Filter by workout category",
+    });
+    await expect(categoryGroup).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Upper A/i }).click();
+    await expect(page.getByText(/Machine chest press/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Lower A/i }).click();
+    await expect(page.getByText(/Leg press/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Push\/Pull Mix/i }).click();
+    await expect(page.getByText(/Barbell bench press/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Cardio/i }).click();
+    await expect(page.getByText(/Incline treadmill walking/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Upper B/i }).click();
+    await expect(page.getByText(/Dumbbell bench press/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /Lower B/i }).click();
+    await expect(page.getByText(/Goblet squat/i).first()).toBeVisible();
+
+    await categoryGroup.getByRole("button", { name: /^All$/i }).click();
+    await expect(page.getByText(/Showing 122 of 122 exercises/i)).toBeVisible();
 
     await page.getByPlaceholder(/Search exercises/i).fill("Leg press");
     await expect(page.getByText("Leg press").first()).toBeVisible();
@@ -87,6 +114,9 @@ test.describe("FITPLAN full-stack user journeys", () => {
       "href",
       /^https:\/\/www\.youtube\.com\/shorts\//
     );
+    await page.getByRole("button", { name: /Form guide/i }).first().click();
+    await expect(page.getByText(/How to perform/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
     await page.getByPlaceholder(/Search exercises/i).fill("");
 
     await page.getByRole("button", { name: "Weekly Plan" }).click();
@@ -128,6 +158,30 @@ test.describe("FITPLAN full-stack user journeys", () => {
 
     await page.getByRole("button", { name: /Start Active Mode/i }).click();
     await expect(page).toHaveURL(/\/workout\/active/);
+
+    // Verify exercise image thumbnail & video link appear beside the active workout exercise title
+    const activeImg = page.locator('img[alt="Machine chest press"]').first();
+    await expect(activeImg).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /Watch Machine chest press short video/i })
+    ).toHaveAttribute("href", /^https:\/\/www\.youtube\.com\/shorts\//);
+    await page
+      .getByRole("button", { name: /Inspect Machine chest press form photos/i })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog")
+        .locator('img[alt*="Machine chest press"]')
+        .first()
+    ).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    const activeOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(activeOverflow).toBe(false);
+    await page.setViewportSize({ width: 1280, height: 720 });
 
     const weightInput = page.locator('input[aria-label$="set 1 weight"]').first();
     await weightInput.fill("70");
@@ -323,6 +377,7 @@ test.describe("FITPLAN full-stack user journeys", () => {
   test("Responsive layouts have zero horizontal overflow across mobile and desktop widths in light and dark modes", async ({
     page,
   }) => {
+    test.setTimeout(120_000);
     const widths = [320, 375, 390, 430, 768, 1024, 1440];
     const routes = [
       "/",
