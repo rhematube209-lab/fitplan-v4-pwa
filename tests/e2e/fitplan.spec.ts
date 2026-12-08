@@ -224,13 +224,36 @@ test.describe("FITPLAN full-stack user journeys", () => {
     await expect(page.getByText(/Suggested from previous/i)).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
 
-    // Verify starting Active Mode again pre-fills previous weight (70 kg)
+    // Verify starting Active Mode again pre-fills previous weight (70 kg), Fill last, Plate Calc & live PR badge
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await page.getByRole("tab", { name: "Mon" }).click();
     await page.getByRole("button", { name: /Start Active Mode/i }).click();
     await expect(
       page.locator('input[aria-label$="set 1 weight"]').first()
     ).toHaveValue("70");
+
+    // Plate calculator check
+    await page.getByRole("button", { name: "Open plate calculator" }).click();
+    await page.getByLabel("Target total weight").fill("100");
+    await expect(page.getByText(/2 × 20 kg/i)).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
+
+    // Clearing a set reveals Fill last weights; clicking it restores the previous weight
+    const set2Weight = page.locator(
+      'input[aria-label="Machine chest press set 2 weight"]'
+    );
+    await set2Weight.fill("");
+    await page
+      .getByRole("button", { name: /Fill last weights for Machine chest press/i })
+      .click();
+    await expect(set2Weight).toHaveValue("70");
+
+    // Beat previous 70 kg best to trigger live New PR badge and Finish summary celebration
+    await page.locator('input[aria-label$="set 1 weight"]').first().fill("75");
+    await page.locator('button[aria-label="Complete set 1"]').first().click();
+    await expect(page.getByText("New PR").first()).toBeVisible();
+    await page.getByRole("button", { name: "Finish" }).click();
+    await expect(page.getByText(/New Personal Records \(1\)/i)).toBeVisible();
   });
 
   test("Water, cross-midnight sleep, weight, body measurement, progress photo, calendar & reports", async ({

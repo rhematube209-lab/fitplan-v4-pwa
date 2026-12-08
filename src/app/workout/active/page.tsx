@@ -5,16 +5,22 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Award,
+  Calculator,
   Check,
   CheckCircle2,
   Dumbbell,
   ExternalLink,
+  History,
+  Minus,
   Pause,
   Play,
   Plus,
   RefreshCw,
   Timer,
   Trash2,
+  Volume2,
+  VolumeX,
   XCircle,
 } from "lucide-react";
 import { useFitplan } from "@/components/providers/FitplanProvider";
@@ -24,7 +30,17 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Badge } from "@/components/ui/progress";
 import { ExercisePreviewDialog } from "@/components/workout/ExercisePreviewDialog";
-import { getPreviousExercisePerformance } from "@/lib/analytics";
+import {
+  applyPreviousSetsToActiveExercise,
+  BAR_WEIGHT_PRESETS,
+  calculateBarbellPlates,
+  findWorkoutPRs,
+  hasPreviousFillableWeights,
+  playRestCompleteSound,
+  unlockRestAudio,
+  type ExercisePRHit,
+} from "@/lib/active-workout-helpers";
+import { getPreviousExerciseSets } from "@/lib/analytics";
 import {
   findLibraryExercise,
   getExerciseVideoHref,
@@ -61,10 +77,19 @@ export default function ActiveWorkoutPage() {
   );
   const [completedSummary, setCompletedSummary] =
     useState<WorkoutSession | null>(null);
+  const [completedPrs, setCompletedPrs] = useState<ExercisePRHit[]>([]);
   const [previewExercise, setPreviewExercise] =
     useState<ExerciseLibraryItem | null>(null);
 
   const weightUnit = dataset.preferences.weightUnit;
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [plateDialogOpen, setPlateDialogOpen] = useState(false);
+  const [plateTarget, setPlateTarget] = useState(() =>
+    weightUnit === "kg" ? "60" : "135"
+  );
+  const [plateBarWeight, setPlateBarWeight] = useState<number>(() =>
+    weightUnit === "kg" ? 20 : 45
+  );
 
   // Live ticker for workout duration and rest countdown (persisted across refreshes!)
   useEffect(() => {
@@ -87,6 +112,9 @@ export default function ActiveWorkoutPage() {
         if (rem === 0) {
           resetRestTimer();
           showToast("Rest period complete");
+          if (soundEnabled) {
+            playRestCompleteSound();
+          }
           if (typeof navigator !== "undefined" && navigator.vibrate) {
             navigator.vibrate(200);
           }
@@ -98,7 +126,7 @@ export default function ActiveWorkoutPage() {
     tick();
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
-  }, [activeWorkout, resetRestTimer, showToast]);
+  }, [activeWorkout, resetRestTimer, showToast, soundEnabled]);
 
   const completedSetsCount = useMemo(
     () =>
@@ -108,6 +136,42 @@ export default function ActiveWorkoutPage() {
       ) ?? 0,
     [activeWorkout]
   );
+
+  const workoutPrs = useMemo(
+    () =>
+      activeWorkout
+        ? findWorkoutPRs(
+            activeWorkout.exercises,
+            dataset.workoutSessions,
+            activeWorkout.sessionId
+          )
+        : { byExerciseId: new Map<string, ExercisePRHit>(), summaryPRs: [] },
+    [activeWorkout, dataset.workoutSessions]
+  );
+
+  const plateCalculation = useMemo(
+    () =>
+      calculateBarbellPlates(
+        Number(plateTarget),
+        weightUnit,
+        plateBarWeight
+      ),
+    [plateTarget, weightUnit, plateBarWeight]
+  );
+
+  const openPlateCalculator = () => {
+    const latestEnteredKg = activeWorkout?.exercises
+      .flatMap((ex) => ex.sets)
+      .filter((s) => s.weightKg != null && s.weightKg > 0)
+      .at(-1)?.weightKg;
+    if (latestEnteredKg != null) {
+      setPlateTarget(String(toDisplayWeight(latestEnteredKg, weightUnit)));
+    } else {
+      setPlateTarget(weightUnit === "kg" ? "60" : "135");
+    }
+    setPlateBarWeight(weightUnit === "kg" ? 20 : 45);
+    setPlateDialogOpen(true);
+  };
 
   if (completedSummary) {
     return (
@@ -149,6 +213,32 @@ export default function ActiveWorkoutPage() {
               </div>
             </div>
           </div>
+          {completedPrs.length > 0 && (
+            <div className="rounded-xl bg-[var(--fp-accent-soft)]/70 border border-[var(--fp-accent)]/25 p-3.5 text-left space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--fp-accent)]">
+                <Award className="h-4 w-4" /> New Personal Records ({completedPrs.length})
+              </div>
+              <div className="space-y-1 text-xs">
+                {completedPrs.map((pr) => (
+                  <div
+                    key={pr.exerciseId}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="font-semibold truncate">
+                      {pr.exerciseName}
+                    </span>
+                    <span className="tabular-nums shrink-0 font-bold text-[var(--fp-accent)]">
+                      {toDisplayWeight(pr.weightKg, weightUnit)} {weightUnit}
+                      {pr.reps ? ` × ${pr.reps}` : ""}{" "}
+                      <span className="font-normal text-[var(--fp-muted)]">
+                        (prev {toDisplayWeight(pr.previousBestKg, weightUnit)})
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             <Link href="/workout">
               <Button variant="secondary" className="w-full">
@@ -231,8 +321,12 @@ export default function ActiveWorkoutPage() {
           </Button>
           <Button
             onClick={async () => {
+              const earnedPrs = workoutPrs.summaryPRs;
               const summary = await finishActiveWorkout(sessionNotes);
-              if (summary) setCompletedSummary(summary);
+              if (summary) {
+                setCompletedPrs(earnedPrs);
+                setCompletedSummary(summary);
+              }
             }}
           >
             <Check className="h-4 w-4" /> Finish
@@ -259,13 +353,16 @@ export default function ActiveWorkoutPage() {
               {fmtClock(restRemaining)}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {[60, 90, 120].map((sec) => (
               <Button
                 key={sec}
                 size="sm"
                 variant="secondary"
-                onClick={() => startRestTimer(sec)}
+                onClick={() => {
+                  if (soundEnabled) unlockRestAudio();
+                  startRestTimer(sec);
+                }}
               >
                 {sec}s
               </Button>
@@ -279,6 +376,39 @@ export default function ActiveWorkoutPage() {
                 Reset
               </Button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                if (next) unlockRestAudio();
+                setSoundEnabled(next);
+              }}
+              aria-label={
+                soundEnabled ? "Mute rest timer sound" : "Enable rest timer sound"
+              }
+              aria-pressed={soundEnabled}
+              title={soundEnabled ? "Timer sound on" : "Timer sound muted"}
+              className={`h-8 w-8 rounded-lg border grid place-items-center transition-colors cursor-pointer ${
+                soundEnabled
+                  ? "bg-[var(--fp-accent-soft)] text-[var(--fp-accent)] border-[var(--fp-accent)]/30"
+                  : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)]"
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-3.5 w-3.5" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Open plate calculator"
+              onClick={openPlateCalculator}
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span>Plates</span>
+            </Button>
           </div>
         </div>
       </Card>
@@ -287,11 +417,15 @@ export default function ActiveWorkoutPage() {
       {activeWorkout.exercises.map((ex) => {
         const matched = findLibraryExercise(allExercises, ex);
         const videoHref = getExerciseVideoHref(matched);
-        const prev = getPreviousExercisePerformance(
+        const prev = getPreviousExerciseSets(
           dataset.workoutSessions,
           ex.name,
-          activeWorkout.date
+          activeWorkout.date,
+          activeWorkout.sessionId
         );
+        const canFillPrevious =
+          prev != null && hasPreviousFillableWeights(ex.sets, prev.sets);
+        const prHit = workoutPrs.byExerciseId.get(ex.id);
 
         return (
           <Card key={ex.id} className="space-y-3">
@@ -319,6 +453,11 @@ export default function ActiveWorkoutPage() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <CardTitle className="leading-snug">{ex.name}</CardTitle>
+                    {prHit && (
+                      <Badge className="px-2 py-0.5 text-[10px]">
+                        <Award className="h-3 w-3" /> New PR
+                      </Badge>
+                    )}
                     <a
                       href={videoHref}
                       target="_blank"
@@ -335,8 +474,36 @@ export default function ActiveWorkoutPage() {
                     Target: {ex.targetReps} · Rest {ex.restSeconds}s
                   </div>
                   {prev && (
-                    <div className="text-[11px] text-[var(--fp-accent)] mt-0.5">
-                      Previous ({prev.date}): {prev.summary}
+                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                      <span className="text-[11px] text-[var(--fp-accent)]">
+                        Previous ({prev.date}): {prev.summary}
+                      </span>
+                      {canFillPrevious && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateActiveWorkout((prevState) => ({
+                              ...prevState,
+                              exercises: prevState.exercises.map((e2) =>
+                                e2.id === ex.id
+                                  ? {
+                                      ...e2,
+                                      sets: applyPreviousSetsToActiveExercise(
+                                        e2.sets,
+                                        prev.sets
+                                      ),
+                                    }
+                                  : e2
+                              ),
+                            }));
+                            showToast(`Filled last weights for ${ex.name}`);
+                          }}
+                          aria-label={`Fill last weights for ${ex.name}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--fp-card2)] border border-[var(--fp-line)] text-[10px] font-semibold text-[var(--fp-text)] hover:text-[var(--fp-accent)] cursor-pointer"
+                        >
+                          <History className="h-2.5 w-2.5" /> Fill last
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -369,137 +536,160 @@ export default function ActiveWorkoutPage() {
             </div>
 
             <div className="space-y-2">
-              {ex.sets.map((set, idx) => (
-                <div
-                  key={set.id}
-                  className={`grid grid-cols-12 gap-1.5 items-center rounded-xl p-1.5 ${
-                    set.completed
-                      ? "bg-[var(--fp-accent-soft)]"
-                      : "bg-[var(--fp-card2)]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveWorkout((prev) => ({
-                        ...prev,
-                        exercises: prev.exercises.map((e) =>
-                          e.id === ex.id
-                            ? {
-                                ...e,
-                                sets: e.sets.map((s) =>
-                                  s.id === set.id
-                                    ? {
-                                        ...s,
-                                        setType:
-                                          s.setType === "working"
-                                            ? "warmup"
-                                            : "working",
-                                      }
-                                    : s
-                                ),
-                              }
-                            : e
-                        ),
-                      }))
-                    }
-                    className="col-span-3 text-[11px] font-bold py-2 rounded-lg bg-[var(--fp-card)] border border-[var(--fp-line)] cursor-pointer"
-                    title="Tap to toggle warmup / working set"
-                  >
-                    {set.setType === "warmup" ? `W${idx + 1}` : `Set ${idx + 1}`}
-                  </button>
+              {ex.sets.map((set, idx) => {
+                const directPrev = prev?.sets[idx];
+                const fallbackPrev = prev?.sets.find((s) => s.weightKg != null);
+                const prevSetMatch =
+                  directPrev?.weightKg != null ? directPrev : fallbackPrev;
+                const weightPlaceholder =
+                  prevSetMatch?.weightKg != null
+                    ? String(toDisplayWeight(prevSetMatch.weightKg, weightUnit))
+                    : weightUnit;
+                const isBestPrSet = prHit?.bestSetId === set.id;
 
-                  <Input
-                    type="number"
-                    min="0"
-                    step="any"
-                    placeholder={weightUnit}
-                    aria-label={`${ex.name} set ${idx + 1} weight`}
-                    className="col-span-4 min-h-[38px] text-xs px-2"
-                    value={
-                      set.weightKg != null
-                        ? toDisplayWeight(set.weightKg, weightUnit)
-                        : ""
-                    }
-                    onChange={(e) => {
-                      const val = e.target.value
-                        ? fromInputWeight(Number(e.target.value), weightUnit)
-                        : null;
-                      updateActiveWorkout((prev) => ({
-                        ...prev,
-                        exercises: prev.exercises.map((e2) =>
-                          e2.id === ex.id
-                            ? {
-                                ...e2,
-                                sets: e2.sets.map((s) =>
-                                  s.id === set.id ? { ...s, weightKg: val } : s
-                                ),
-                              }
-                            : e2
-                        ),
-                      }));
-                    }}
-                  />
-
-                  <Input
-                    type="number"
-                    min="0"
-                    placeholder="Reps"
-                    aria-label={`${ex.name} set ${idx + 1} reps`}
-                    className="col-span-3 min-h-[38px] text-xs px-2"
-                    value={set.reps ?? ""}
-                    onChange={(e) => {
-                      const val = e.target.value ? Number(e.target.value) : null;
-                      updateActiveWorkout((prev) => ({
-                        ...prev,
-                        exercises: prev.exercises.map((e2) =>
-                          e2.id === ex.id
-                            ? {
-                                ...e2,
-                                sets: e2.sets.map((s) =>
-                                  s.id === set.id ? { ...s, reps: val } : s
-                                ),
-                              }
-                            : e2
-                        ),
-                      }));
-                    }}
-                  />
-
-                  <button
-                    type="button"
-                    aria-label={`Complete set ${idx + 1}`}
-                    onClick={() => {
-                      const nextDone = !set.completed;
-                      updateActiveWorkout((prev) => ({
-                        ...prev,
-                        exercises: prev.exercises.map((e2) =>
-                          e2.id === ex.id
-                            ? {
-                                ...e2,
-                                sets: e2.sets.map((s) =>
-                                  s.id === set.id
-                                    ? { ...s, completed: nextDone }
-                                    : s
-                                ),
-                              }
-                            : e2
-                        ),
-                      }));
-                      if (nextDone) {
-                        startRestTimer(ex.restSeconds || 90);
-                      }
-                    }}
-                    className={`col-span-2 h-9 rounded-lg grid place-items-center cursor-pointer ${
+                return (
+                  <div
+                    key={set.id}
+                    className={`grid grid-cols-12 gap-1.5 items-center rounded-xl p-1.5 ${
                       set.completed
-                        ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)]"
-                        : "bg-[var(--fp-card)] border border-[var(--fp-line)] text-[var(--fp-muted)]"
+                        ? isBestPrSet
+                          ? "bg-[var(--fp-accent-soft)] ring-1 ring-[var(--fp-accent)]"
+                          : "bg-[var(--fp-accent-soft)]"
+                        : "bg-[var(--fp-card2)]"
                     }`}
                   >
-                    <Check className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveWorkout((prev) => ({
+                          ...prev,
+                          exercises: prev.exercises.map((e) =>
+                            e.id === ex.id
+                              ? {
+                                  ...e,
+                                  sets: e.sets.map((s) =>
+                                    s.id === set.id
+                                      ? {
+                                          ...s,
+                                          setType:
+                                            s.setType === "working"
+                                              ? "warmup"
+                                              : "working",
+                                        }
+                                      : s
+                                  ),
+                                }
+                              : e
+                          ),
+                        }))
+                      }
+                      className="col-span-3 text-[11px] font-bold py-2 rounded-lg bg-[var(--fp-card)] border border-[var(--fp-line)] cursor-pointer truncate px-1"
+                      title="Tap to toggle warmup / working set"
+                    >
+                      {set.setType === "warmup"
+                        ? `W${idx + 1}`
+                        : isBestPrSet
+                          ? `S${idx + 1} · PR`
+                          : `Set ${idx + 1}`}
+                    </button>
+
+                    <Input
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder={weightPlaceholder}
+                      aria-label={`${ex.name} set ${idx + 1} weight`}
+                      className="col-span-4 min-h-[38px] text-xs px-2"
+                      value={
+                        set.weightKg != null
+                          ? toDisplayWeight(set.weightKg, weightUnit)
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value
+                          ? fromInputWeight(Number(e.target.value), weightUnit)
+                          : null;
+                        updateActiveWorkout((prev) => ({
+                          ...prev,
+                          exercises: prev.exercises.map((e2) =>
+                            e2.id === ex.id
+                              ? {
+                                  ...e2,
+                                  sets: e2.sets.map((s) =>
+                                    s.id === set.id ? { ...s, weightKg: val } : s
+                                  ),
+                                }
+                              : e2
+                          ),
+                        }));
+                      }}
+                    />
+
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder={
+                        prevSetMatch?.reps != null
+                          ? String(prevSetMatch.reps)
+                          : "Reps"
+                      }
+                      aria-label={`${ex.name} set ${idx + 1} reps`}
+                      className="col-span-3 min-h-[38px] text-xs px-2"
+                      value={set.reps ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? Number(e.target.value) : null;
+                        updateActiveWorkout((prev) => ({
+                          ...prev,
+                          exercises: prev.exercises.map((e2) =>
+                            e2.id === ex.id
+                              ? {
+                                  ...e2,
+                                  sets: e2.sets.map((s) =>
+                                    s.id === set.id ? { ...s, reps: val } : s
+                                  ),
+                                }
+                              : e2
+                          ),
+                        }));
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      aria-label={`Complete set ${idx + 1}`}
+                      onClick={() => {
+                        const nextDone = !set.completed;
+                        updateActiveWorkout((prev) => ({
+                          ...prev,
+                          exercises: prev.exercises.map((e2) =>
+                            e2.id === ex.id
+                              ? {
+                                  ...e2,
+                                  sets: e2.sets.map((s) =>
+                                    s.id === set.id
+                                      ? { ...s, completed: nextDone }
+                                      : s
+                                  ),
+                                }
+                              : e2
+                          ),
+                        }));
+                        if (nextDone) {
+                          if (soundEnabled) unlockRestAudio();
+                          startRestTimer(ex.restSeconds || 90);
+                        }
+                      }}
+                      className={`col-span-2 h-9 rounded-lg grid place-items-center cursor-pointer ${
+                        set.completed
+                          ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)]"
+                          : "bg-[var(--fp-card)] border border-[var(--fp-line)] text-[var(--fp-muted)]"
+                      }`}
+                    >
+                      <Check className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="flex items-center justify-between gap-2">
@@ -643,6 +833,135 @@ export default function ActiveWorkoutPage() {
               >
                 {pickerMode.kind === "add" ? "Add to Workout" : "Replace"}
               </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {plateDialogOpen && (
+        <Dialog
+          open={true}
+          onOpenChange={(open) => !open && setPlateDialogOpen(false)}
+        >
+          <DialogContent
+            title="Plate calculator"
+            subtitle={`Per-side plate loading (${weightUnit})`}
+          >
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="plate-target-weight"
+                  className="block text-xs font-semibold"
+                >
+                  Target total weight ({weightUnit})
+                </label>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="secondary"
+                    aria-label={`Decrease target weight by ${weightUnit === "kg" ? 2.5 : 5} ${weightUnit}`}
+                    onClick={() => {
+                      const step = weightUnit === "kg" ? 2.5 : 5;
+                      const next = Math.max(0, (Number(plateTarget) || 0) - step);
+                      setPlateTarget(String(next));
+                    }}
+                  >
+                    <Minus className="h-4 w-4" />
+                  </Button>
+                  <Input
+                    id="plate-target-weight"
+                    aria-label="Target total weight"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={plateTarget}
+                    onChange={(e) => setPlateTarget(e.target.value)}
+                    className="text-center font-bold tabular-nums"
+                  />
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="secondary"
+                    aria-label={`Increase target weight by ${weightUnit === "kg" ? 2.5 : 5} ${weightUnit}`}
+                    onClick={() => {
+                      const step = weightUnit === "kg" ? 2.5 : 5;
+                      const next = (Number(plateTarget) || 0) + step;
+                      setPlateTarget(String(next));
+                    }}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold">Bar / sled weight</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {BAR_WEIGHT_PRESETS[weightUnit].map((bw) => {
+                    const active = plateBarWeight === bw;
+                    return (
+                      <button
+                        key={bw}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setPlateBarWeight(bw)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-[var(--fp-accent)] text-[var(--fp-accent-fg)] border-transparent"
+                            : "bg-[var(--fp-card2)] text-[var(--fp-muted)] border-[var(--fp-line)] hover:text-[var(--fp-text)]"
+                        }`}
+                      >
+                        {bw === 0 ? "0 (Sled / DB)" : `${bw} ${weightUnit}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[var(--fp-card2)]/70 p-4 space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[var(--fp-muted)] font-medium">
+                    Load per side
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {plateCalculation.perSideWeight} {weightUnit} / side
+                  </span>
+                </div>
+
+                {plateCalculation.platesPerSide.length === 0 ? (
+                  <p className="text-xs text-[var(--fp-muted)] py-1">
+                    {plateCalculation.targetWeight < plateCalculation.barWeight
+                      ? `Target is below the ${plateCalculation.barWeight} ${weightUnit} bar — pick 0 (Sled / DB) if plate-loaded.`
+                      : "No extra plates needed (bar weight only)."}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2 pt-0.5">
+                    {plateCalculation.platesPerSide.map((p) => (
+                      <div
+                        key={p.weight}
+                        className="px-3 py-1.5 rounded-xl bg-[var(--fp-card)] border border-[var(--fp-line)] text-xs font-bold tabular-nums"
+                      >
+                        {p.count} × {p.weight} {weightUnit}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-[var(--fp-line)]/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--fp-muted)]">
+                  <span>
+                    Total loaded:{" "}
+                    <strong className="text-[var(--fp-text)] tabular-nums">
+                      {plateCalculation.achievableWeight} {weightUnit}
+                    </strong>
+                  </span>
+                  {plateCalculation.remainder > 0 && (
+                    <span className="text-[var(--fp-orange)] font-semibold">
+                      Remainder: {plateCalculation.remainder} {weightUnit}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           </DialogContent>
         </Dialog>
