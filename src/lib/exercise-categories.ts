@@ -166,7 +166,18 @@ function inferCategoryFromRoutineTitle(title: string): WorkoutSplitCategory | nu
   if (t.includes("upper") && t.includes("b")) return "Upper B";
   if (t.includes("lower") && t.includes("a")) return "Lower A";
   if (t.includes("lower") && t.includes("b")) return "Lower B";
-  if (t.includes("push") || t.includes("pull") || t.includes("upper")) {
+  if (t.includes("legs") && t.includes("b")) return "Lower B";
+  if (t.includes("legs") || t.includes("lower")) return "Lower A";
+  if (
+    t.includes("push") ||
+    t.includes("pull") ||
+    t.includes("upper") ||
+    t.includes("chest") ||
+    t.includes("back") ||
+    t.includes("shoulder") ||
+    t.includes("arms") ||
+    t.includes("full body")
+  ) {
     return "Push/Pull Mix";
   }
   if (t.includes("cardio") || t.includes("recovery")) return "Cardio";

@@ -12,6 +12,7 @@ import {
   Copy,
   Dumbbell,
   ExternalLink,
+  Layers,
   Pencil,
   Play,
   Plus,
@@ -41,6 +42,7 @@ import {
   TRAINING_RULES,
 } from "@/data/defaults";
 import { ExercisePreviewDialog } from "@/components/workout/ExercisePreviewDialog";
+import { WeeklyPlanSwitcherDialog } from "@/components/workout/WeeklyPlanSwitcherDialog";
 import { computeStrengthAnalytics } from "@/lib/analytics";
 import {
   addExerciseToWorkoutProgram,
@@ -58,6 +60,10 @@ import {
   getExerciseVideoHref,
 } from "@/lib/exercise-media";
 import { formatWeight, toDisplayWeight } from "@/lib/nutrition";
+import {
+  detectActivePlanTemplateId,
+  WEEKLY_PLAN_TEMPLATES,
+} from "@/lib/plan-builder";
 import { getDayIndexMonSun } from "@/lib/sleep";
 import { createUid } from "@/lib/utils";
 import type {
@@ -74,6 +80,7 @@ export default function WorkoutPage() {
     activeWorkout,
     selectedDate,
     openQuickAction,
+    updateProfileAndGoals,
     startActiveWorkout,
     saveWorkoutProgram,
     deleteWorkoutSession,
@@ -85,6 +92,7 @@ export default function WorkoutPage() {
   const [selectedDayIdx, setSelectedDayIdx] = useState<number>(() =>
     getDayIndexMonSun(selectedDate)
   );
+  const [planSwitcherOpen, setPlanSwitcherOpen] = useState(false);
   const [editingRoutine, setEditingRoutine] =
     useState<WorkoutDayRoutine | null>(null);
   const [addPanelOpen, setAddPanelOpen] = useState(false);
@@ -244,6 +252,20 @@ export default function WorkoutPage() {
     [dataset.workoutSessions, allExercises]
   );
 
+  const activeTemplateId = useMemo(
+    () => detectActivePlanTemplateId(dataset.workoutProgram),
+    [dataset.workoutProgram]
+  );
+
+  const activeTemplateName = useMemo(
+    () =>
+      activeTemplateId
+        ? WEEKLY_PLAN_TEMPLATES.find((t) => t.id === activeTemplateId)?.name ??
+          "Custom split"
+        : "Custom split",
+    [activeTemplateId]
+  );
+
   const selectedRoutine =
     dataset.workoutProgram.find((d) => d.dayIndex === selectedDayIdx) ??
     dataset.workoutProgram[0];
@@ -328,6 +350,24 @@ export default function WorkoutPage() {
 
       {tab === "plan" && (
         <>
+          {/* Active weekly split bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="min-w-0 text-xs text-[var(--fp-muted)] truncate">
+              Plan:{" "}
+              <span className="font-semibold text-[var(--fp-text)]">
+                {activeTemplateName}
+              </span>{" "}
+              · <span className="capitalize">{dataset.goals.experience}</span>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setPlanSwitcherOpen(true)}
+            >
+              <Layers className="h-3.5 w-3.5" /> Switch Plan
+            </Button>
+          </div>
+
           {/* Day selector */}
           <div
             role="tablist"
@@ -623,7 +663,14 @@ export default function WorkoutPage() {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => saveWorkoutProgram(DEFAULT_V4_WORKOUT_PROGRAM)}
+                onClick={() => {
+                  saveWorkoutProgram(DEFAULT_V4_WORKOUT_PROGRAM, true);
+                  updateProfileAndGoals(undefined, {
+                    gymDaysPerWeek: 5,
+                    availableDays: [0, 1, 2, 3, 4],
+                  });
+                  showToast("Restored V4 Balanced weekly split");
+                }}
               >
                 <RotateCcw className="h-3.5 w-3.5" /> Reset V4 split
               </Button>
@@ -1465,6 +1512,35 @@ export default function WorkoutPage() {
           </Dialog>
         );
       })()}
+
+      {/* Weekly Plan Switcher Dialog */}
+      {planSwitcherOpen && (
+        <WeeklyPlanSwitcherDialog
+          open={true}
+          onClose={() => setPlanSwitcherOpen(false)}
+          activeTemplateId={activeTemplateId}
+          initialExperience={dataset.goals.experience}
+          objective={dataset.goals.objective}
+          onApply={(templateId, exp, newProgram) => {
+            const tpl = WEEKLY_PLAN_TEMPLATES.find((t) => t.id === templateId);
+            updateProfileAndGoals(undefined, {
+              experience: exp,
+              gymDaysPerWeek:
+                tpl?.trainingDays ??
+                newProgram.filter((d) => !d.isRestDay).length,
+              availableDays: tpl
+                ? [...tpl.trainingDayIndices]
+                : newProgram.filter((d) => !d.isRestDay).map((d) => d.dayIndex),
+            });
+            saveWorkoutProgram(newProgram, true);
+            const firstTrainingDay =
+              newProgram.find((d) => !d.isRestDay)?.dayIndex ?? 0;
+            setSelectedDayIdx(firstTrainingDay);
+            setPlanSwitcherOpen(false);
+            showToast(`Applied ${tpl?.name ?? "plan"} (${exp})`);
+          }}
+        />
+      )}
 
       {/* Exercise Form & Demonstration Preview Modal */}
       <ExercisePreviewDialog

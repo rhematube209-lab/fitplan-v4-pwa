@@ -135,6 +135,43 @@ test.describe("FITPLAN full-stack user journeys", () => {
     await page.getByRole("button", { name: "Weekly Plan" }).click();
     await page.getByRole("tab", { name: "Thu" }).click();
     await expect(page.getByText(/Cable chest fly/i).first()).toBeVisible();
+
+    // Switch Plan: pick 6-Day Push / Pull / Legs (A/B) at Advanced level
+    await page.getByRole("button", { name: "Switch Plan" }).click();
+    const levelGroup = page.getByRole("group", {
+      name: "Customize plan experience level",
+    });
+    await levelGroup.getByRole("button", { name: "Advanced" }).click();
+    await page
+      .getByRole("button", { name: /6-Day Push \/ Pull \/ Legs/i })
+      .click();
+    await page
+      .getByRole("button", { name: /Apply 6-Day Push \/ Pull \/ Legs \(A\/B\) \(Advanced\)/i })
+      .click();
+    await expect(page.getByText(/6-day program/i)).toBeVisible();
+    await page.getByRole("tab", { name: "Mon" }).click();
+    await expect(page.getByRole("heading", { name: "Push A" })).toBeVisible();
+    await expect(page.getByText(/4 × 6–10/).first()).toBeVisible();
+
+    // Switch Plan: 5-Day PPL + Upper / Lower has mid-week Rest on Thursday
+    await page.getByRole("button", { name: "Switch Plan" }).click();
+    await page
+      .getByRole("group", { name: "Customize plan experience level" })
+      .getByRole("button", { name: "Beginner" })
+      .click();
+    await page
+      .getByRole("button", { name: /5-Day PPL \+ Upper \/ Lower/i })
+      .click();
+    await page
+      .getByRole("button", { name: /Apply 5-Day PPL \+ Upper \/ Lower \(Beginner\)/i })
+      .click();
+    await page.getByRole("tab", { name: "Thu" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Rest", exact: true })
+    ).toBeVisible();
+
+    // Restore V4 Balanced split and continue Monday routine tests
+    await page.getByRole("button", { name: "Reset V4 split" }).click();
     await page.getByRole("tab", { name: "Mon" }).click();
 
     // Clicking an exercise in Weekly Plan opens the form photos & short video card

@@ -6,6 +6,9 @@ import { isOwnerEmail, OWNER_EMAIL } from "@/lib/owner";
 import {
   buildPersonalizedMealPlan,
   buildPersonalizedWorkoutProgram,
+  buildWorkoutProgramFromTemplate,
+  detectActivePlanTemplateId,
+  WEEKLY_PLAN_TEMPLATES,
 } from "@/lib/plan-builder";
 
 const UUID_RE =
@@ -73,6 +76,56 @@ describe("Owner V4 provisioning vs independent registered user plans", () => {
     expect(fourDay.filter((d) => !d.isRestDay).map((d) => d.dayIndex)).toEqual([
       1, 3, 4, 6,
     ]);
+  });
+
+  it("supports all 3/4/5/6-day templates with mid-week rest and Beginner/Intermediate/Advanced scaling", () => {
+    const byId = new Map(SYSTEM_EXERCISES.map((e) => [e.id, e]));
+    expect(WEEKLY_PLAN_TEMPLATES.map((t) => t.id)).toEqual([
+      "v4_balanced",
+      "ppl_6",
+      "ppl_ul_5",
+      "classic_5",
+      "upper_lower_4",
+      "full_body_3",
+    ]);
+
+    for (const tpl of WEEKLY_PLAN_TEMPLATES) {
+      const beginner = buildWorkoutProgramFromTemplate(tpl.id, "beginner");
+      const intermediate = buildWorkoutProgramFromTemplate(tpl.id, "intermediate");
+      const advanced = buildWorkoutProgramFromTemplate(tpl.id, "advanced");
+
+      expect(detectActivePlanTemplateId(beginner)).toBe(tpl.id);
+      expect(detectActivePlanTemplateId(intermediate)).toBe(tpl.id);
+      expect(detectActivePlanTemplateId(advanced)).toBe(tpl.id);
+
+      const firstTrainingIdx = beginner.findIndex((d) => !d.isRestDay);
+      expect(firstTrainingIdx).toBeGreaterThanOrEqual(0);
+      expect(beginner[firstTrainingIdx].exercises[0].targetSets).toBe(2);
+      expect(intermediate[firstTrainingIdx].exercises[0].targetSets).toBe(3);
+      expect(advanced[firstTrainingIdx].exercises[0].targetSets).toBe(4);
+
+      for (const day of intermediate) {
+        for (const ex of day.exercises) {
+          const cat = byId.get(ex.exerciseId ?? "");
+          expect(cat, `Missing catalog ID ${ex.exerciseId} in ${tpl.id}`).toBeDefined();
+          expect(cat?.name).toBe(ex.name);
+        }
+      }
+    }
+
+    // Confirm mid-week rest placement for 5-day and 4-day templates
+    const pplUl5 = buildWorkoutProgramFromTemplate("ppl_ul_5", "intermediate");
+    expect(pplUl5[3].isRestDay).toBe(true); // Thursday rest
+    expect(pplUl5[6].isRestDay).toBe(true); // Sunday rest
+
+    const classic5 = buildWorkoutProgramFromTemplate("classic_5", "intermediate");
+    expect(classic5[3].isRestDay).toBe(true); // Thursday rest
+    expect(classic5[6].isRestDay).toBe(true); // Sunday rest
+
+    const upperLower4 = buildWorkoutProgramFromTemplate("upper_lower_4", "intermediate");
+    expect(upperLower4[2].isRestDay).toBe(true); // Wednesday rest
+    expect(upperLower4[5].isRestDay).toBe(true);
+    expect(upperLower4[6].isRestDay).toBe(true);
   });
 
   it("generates personalized meal plans respecting dietary preferences and schedule", () => {

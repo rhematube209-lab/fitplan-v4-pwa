@@ -41,14 +41,32 @@ function getRepAndSetTargets(
   const baseSets =
     experience === "beginner" ? 2 : experience === "intermediate" ? 3 : 4;
   const compoundReps =
-    objective === "build_muscle"
-      ? "8–10"
-      : objective === "endurance"
-        ? "12–15"
-        : "10";
+    objective === "endurance"
+      ? "12–15"
+      : experience === "beginner"
+        ? "10–12"
+        : experience === "advanced"
+          ? "6–10"
+          : objective === "build_muscle"
+            ? "8–10"
+            : "10";
   const accessoryReps =
-    objective === "endurance" ? "15" : objective === "build_muscle" ? "10–12" : "12";
-  return { baseSets, compoundReps, accessoryReps };
+    objective === "endurance"
+      ? "15"
+      : experience === "beginner"
+        ? "12–15"
+        : experience === "advanced"
+          ? "10–12"
+          : objective === "build_muscle"
+            ? "10–12"
+            : "12";
+  const cardioDuration =
+    experience === "beginner"
+      ? "15–20 min"
+      : experience === "advanced"
+        ? "30 min"
+        : "25 min";
+  return { baseSets, compoundReps, accessoryReps, cardioDuration };
 }
 
 function materializeExercises(
@@ -56,10 +74,8 @@ function materializeExercises(
   objective: FitnessObjective,
   experience: TrainingExperience
 ): RoutineExercise[] {
-  const { baseSets, compoundReps, accessoryReps } = getRepAndSetTargets(
-    objective,
-    experience
-  );
+  const { baseSets, compoundReps, accessoryReps, cardioDuration } =
+    getRepAndSetTargets(objective, experience);
   return templates.map((t, idx) => {
     const isCardio =
       t.exerciseId === "incline-treadmill-walking" ||
@@ -71,14 +87,25 @@ function materializeExercises(
     const sets = isCardio
       ? 1
       : Math.max(1, Math.min(5, baseSets + (t.setsOffset ?? 0)));
-    const reps = t.reps ?? (idx < 3 ? compoundReps : accessoryReps);
+    const reps =
+      t.reps ??
+      (isCardio
+        ? cardioDuration
+        : idx < 3
+          ? compoundReps
+          : accessoryReps);
+    const restDelta =
+      experience === "beginner" ? -15 : experience === "advanced" ? 15 : 0;
+    const restSeconds = isCardio
+      ? t.restSeconds
+      : Math.max(45, Math.min(180, t.restSeconds + restDelta));
     return {
       id: createUid("rex"),
       exerciseId: t.exerciseId,
       name: t.name,
       targetSets: sets,
       targetReps: reps,
-      restSeconds: t.restSeconds,
+      restSeconds,
     };
   });
 }
@@ -173,34 +200,137 @@ const BLUEPRINTS: Record<string, DayBlueprint> = {
       { exerciseId: "hip-thrust", name: "Hip thrust", restSeconds: 150 },
       { exerciseId: "supported-reverse-lunge", name: "Supported reverse lunge", reps: "10/leg", restSeconds: 90 },
       { exerciseId: "seated-leg-curl", name: "Seated leg curl", restSeconds: 90 },
-      { exerciseId: "standing-calf-raise", name: "Standing calf raise", reps: "15", restSeconds: 75 },
-      { exerciseId: "cable-crunch", name: "Cable crunch", restSeconds: 60 },
+      { exerciseId: "seated-calf-raise", name: "Seated calf raise", reps: "15", restSeconds: 75 },
+      { exerciseId: "reverse-crunch", name: "Reverse crunch", restSeconds: 60 },
     ],
   },
   push: {
-    title: "Push",
-    focus: "Chest, shoulders & triceps",
+    title: "Push A",
+    focus: "Chest focus, front delts & triceps",
     estimatedDuration: "45–60 min",
     exercises: [
       { exerciseId: "barbell-bench-press", name: "Barbell bench press", restSeconds: 150 },
       { exerciseId: "incline-dumbbell-press", name: "Incline dumbbell press", restSeconds: 120 },
       { exerciseId: "seated-dumbbell-shoulder-press", name: "Seated dumbbell shoulder press", restSeconds: 120 },
-      { exerciseId: "pec-deck-fly", name: "Pec deck machine fly", restSeconds: 90 },
-      { exerciseId: "dumbbell-lateral-raise", name: "Dumbbell lateral raise", reps: "15", restSeconds: 75 },
-      { exerciseId: "triceps-rope-pushdown", name: "Triceps rope pushdown", restSeconds: 75 },
+      { exerciseId: "pec-deck-fly", name: "Pec deck machine fly", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "dumbbell-lateral-raise", name: "Dumbbell lateral raise", setsOffset: -1, reps: "15", restSeconds: 75 },
+      { exerciseId: "triceps-rope-pushdown", name: "Triceps rope pushdown", setsOffset: -1, restSeconds: 75 },
+    ],
+  },
+  pushB: {
+    title: "Push B",
+    focus: "Overhead press, incline chest & triceps",
+    estimatedDuration: "45–60 min",
+    exercises: [
+      { exerciseId: "barbell-overhead-press", name: "Barbell overhead press", restSeconds: 150 },
+      { exerciseId: "dumbbell-bench-press", name: "Dumbbell bench press", restSeconds: 120 },
+      { exerciseId: "cable-chest-fly", name: "Cable chest fly", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "cable-lateral-raise", name: "Cable lateral raise", setsOffset: -1, reps: "15", restSeconds: 75 },
+      { exerciseId: "ez-bar-skullcrusher", name: "EZ-bar skullcrusher", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "triceps-pushdown", name: "Triceps pushdown", setsOffset: -1, restSeconds: 75 },
     ],
   },
   pull: {
-    title: "Pull",
-    focus: "Lats, mid-back, rear delts & biceps",
+    title: "Pull A",
+    focus: "Lat width, mid-back, rear delts & biceps",
     estimatedDuration: "45–60 min",
     exercises: [
       { exerciseId: "lat-pulldown", name: "Lat pulldown", restSeconds: 120 },
-      { exerciseId: "seated-cable-row", name: "Seated cable row", restSeconds: 120 },
+      { exerciseId: "chest-supported-row", name: "Chest-supported T-bar row", restSeconds: 120 },
       { exerciseId: "single-arm-dumbbell-row", name: "Single-arm dumbbell row", restSeconds: 120 },
-      { exerciseId: "face-pull", name: "Face pull", reps: "15", restSeconds: 75 },
-      { exerciseId: "dumbbell-biceps-curl", name: "Dumbbell biceps curl", restSeconds: 75 },
-      { exerciseId: "hammer-curl", name: "Hammer curl", restSeconds: 75 },
+      { exerciseId: "face-pull", name: "Face pull", setsOffset: -1, reps: "15", restSeconds: 75 },
+      { exerciseId: "barbell-biceps-curl", name: "Barbell biceps curl", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "hammer-curl", name: "Hammer curl", setsOffset: -1, restSeconds: 75 },
+    ],
+  },
+  pullB: {
+    title: "Pull B",
+    focus: "Row thickness, pull-ups & arm detail",
+    estimatedDuration: "45–60 min",
+    exercises: [
+      { exerciseId: "pull-ups", name: "Pull-ups", restSeconds: 150 },
+      { exerciseId: "bent-over-barbell-row", name: "Barbell bent-over row", restSeconds: 120 },
+      { exerciseId: "seated-cable-row", name: "Seated cable row", restSeconds: 120 },
+      { exerciseId: "reverse-machine-fly", name: "Reverse machine fly", setsOffset: -1, reps: "15", restSeconds: 75 },
+      { exerciseId: "incline-dumbbell-curl", name: "Incline dumbbell curl", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "preacher-curl", name: "Preacher curl", setsOffset: -1, restSeconds: 75 },
+    ],
+  },
+  legsA: {
+    title: "Legs A",
+    focus: "Quad-dominant squats, RDL & calves",
+    estimatedDuration: "45–65 min",
+    exercises: [
+      { exerciseId: "barbell-back-squat", name: "Barbell back squat", restSeconds: 150 },
+      { exerciseId: "leg-press", name: "Leg press", restSeconds: 120 },
+      { exerciseId: "dumbbell-romanian-deadlift", name: "Dumbbell Romanian deadlift", restSeconds: 120 },
+      { exerciseId: "leg-extension", name: "Leg extension", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "standing-calf-raise", name: "Standing calf raise", reps: "15", restSeconds: 75 },
+      { exerciseId: "plank", name: "Plank", reps: "30 sec", restSeconds: 60 },
+    ],
+  },
+  legsB: {
+    title: "Legs B",
+    focus: "Posterior chain, glutes & unilateral legs",
+    estimatedDuration: "45–65 min",
+    exercises: [
+      { exerciseId: "barbell-romanian-deadlift", name: "Barbell Romanian deadlift", restSeconds: 150 },
+      { exerciseId: "hack-squat", name: "Hack squat machine", restSeconds: 120 },
+      { exerciseId: "bulgarian-split-squat", name: "Bulgarian split squat", setsOffset: -1, reps: "10/leg", restSeconds: 90 },
+      { exerciseId: "lying-leg-curl", name: "Lying leg curl", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "hip-thrust", name: "Hip thrust", restSeconds: 120 },
+      { exerciseId: "seated-calf-raise", name: "Seated calf raise", reps: "15", restSeconds: 75 },
+    ],
+  },
+  chestTriceps: {
+    title: "Chest & Triceps",
+    focus: "Chest pressing, flyes & triceps isolation",
+    estimatedDuration: "45–60 min",
+    exercises: [
+      { exerciseId: "barbell-bench-press", name: "Barbell bench press", restSeconds: 150 },
+      { exerciseId: "incline-dumbbell-press", name: "Incline dumbbell press", restSeconds: 120 },
+      { exerciseId: "cable-chest-fly", name: "Cable chest fly", setsOffset: -1, restSeconds: 90 },
+      { exerciseId: "chest-dips", name: "Chest dips", restSeconds: 90 },
+      { exerciseId: "triceps-rope-pushdown", name: "Triceps rope pushdown", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "overhead-cable-triceps-extension", name: "Overhead cable triceps extension", setsOffset: -1, restSeconds: 75 },
+    ],
+  },
+  backBiceps: {
+    title: "Back & Biceps",
+    focus: "Vertical/horizontal back & biceps",
+    estimatedDuration: "45–60 min",
+    exercises: [
+      { exerciseId: "lat-pulldown", name: "Lat pulldown", restSeconds: 120 },
+      { exerciseId: "bent-over-barbell-row", name: "Barbell bent-over row", restSeconds: 120 },
+      { exerciseId: "seated-cable-row", name: "Seated cable row", restSeconds: 120 },
+      { exerciseId: "straight-arm-pulldown", name: "Straight-arm cable pulldown", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "barbell-biceps-curl", name: "Barbell biceps curl", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "incline-dumbbell-curl", name: "Incline dumbbell curl", setsOffset: -1, restSeconds: 75 },
+    ],
+  },
+  shouldersCore: {
+    title: "Shoulders & Core",
+    focus: "Deltoid pressing, raises, rear delts & abs",
+    estimatedDuration: "45–55 min",
+    exercises: [
+      { exerciseId: "machine-shoulder-press", name: "Machine shoulder press", restSeconds: 120 },
+      { exerciseId: "arnold-press", name: "Arnold dumbbell press", restSeconds: 120 },
+      { exerciseId: "dumbbell-lateral-raise", name: "Dumbbell lateral raise", reps: "15", restSeconds: 75 },
+      { exerciseId: "face-pull", name: "Face pull", setsOffset: -1, reps: "15", restSeconds: 75 },
+      { exerciseId: "bent-over-reverse-fly", name: "Bent-over reverse fly", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "hanging-leg-raise", name: "Hanging leg raise", restSeconds: 60 },
+    ],
+  },
+  armsConditioning: {
+    title: "Arms & Conditioning",
+    focus: "Biceps, triceps & aerobic conditioning",
+    estimatedDuration: "45–55 min",
+    exercises: [
+      { exerciseId: "ez-bar-curl", name: "EZ-bar curl", restSeconds: 90 },
+      { exerciseId: "hammer-curl", name: "Hammer curl", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "close-grip-bench-press", name: "Close-grip bench press", restSeconds: 120 },
+      { exerciseId: "triceps-pushdown", name: "Triceps pushdown", setsOffset: -1, restSeconds: 75 },
+      { exerciseId: "incline-treadmill-walking", name: "Incline treadmill walking", restSeconds: 60 },
     ],
   },
   cardioCore: {
@@ -208,14 +338,223 @@ const BLUEPRINTS: Record<string, DayBlueprint> = {
     focus: "Conditioning, endurance & core stability",
     estimatedDuration: "40–50 min",
     exercises: [
-      { exerciseId: "incline-treadmill-walking", name: "Incline treadmill walking", reps: "25 min", restSeconds: 60 },
-      { exerciseId: "rowing-machine", name: "Rowing machine", reps: "10 min", restSeconds: 60 },
+      { exerciseId: "incline-treadmill-walking", name: "Incline treadmill walking", restSeconds: 60 },
+      { exerciseId: "stationary-bicycle", name: "Stationary bicycle", reps: "15 min", restSeconds: 60 },
       { exerciseId: "dead-bug", name: "Dead bug", reps: "10/side", restSeconds: 60 },
-      { exerciseId: "plank", name: "Plank", reps: "30 sec", restSeconds: 60 },
+      { exerciseId: "cable-crunch", name: "Cable crunch", setsOffset: -1, restSeconds: 60 },
+      { exerciseId: "side-plank", name: "Side plank", setsOffset: -1, reps: "20 sec/side", restSeconds: 60 },
       { exerciseId: "full-body-stretching", name: "Full-body stretching", reps: "5–10 min", restSeconds: 60 },
     ],
   },
+  activeRecovery: {
+    title: "Active Recovery",
+    focus: "Walking and light mobility",
+    estimatedDuration: "30 min",
+    exercises: [
+      { exerciseId: "gentle-walk", name: "Gentle walk", reps: "20–30 min", restSeconds: 60 },
+      { exerciseId: "light-stretching", name: "Light stretching", reps: "10 min", restSeconds: 60 },
+    ],
+  },
 };
+
+export type WeeklyPlanTemplateId =
+  | "v4_balanced"
+  | "ppl_6"
+  | "ppl_ul_5"
+  | "classic_5"
+  | "upper_lower_4"
+  | "full_body_3";
+
+export interface WeeklyPlanTemplateMeta {
+  id: WeeklyPlanTemplateId;
+  name: string;
+  tagline: string;
+  highlightBadge: string;
+  trainingDays: number;
+  trainingDayIndices: readonly number[];
+  slots: readonly (keyof typeof BLUEPRINTS | null)[];
+  dayLabels: readonly string[];
+}
+
+export const WEEKLY_PLAN_TEMPLATES: readonly WeeklyPlanTemplateMeta[] = [
+  {
+    id: "v4_balanced",
+    name: "V4 Balanced (Upper / Lower + Cardio)",
+    tagline: "Upper A/B, Lower A/B, mid-week Cardio & Core, plus Sat Active Recovery",
+    highlightBadge: "5 Days · Balanced",
+    trainingDays: 5,
+    trainingDayIndices: [0, 1, 2, 3, 4],
+    slots: ["upperA", "lowerA", "cardioCore", "upperB", "lowerB", "activeRecovery", null],
+    dayLabels: [
+      "Upper Body A",
+      "Lower Body A",
+      "Cardio & Core",
+      "Upper Body B",
+      "Lower Body B",
+      "Active Recovery",
+      "Rest",
+    ],
+  },
+  {
+    id: "ppl_6",
+    name: "6-Day Push / Pull / Legs (A/B)",
+    tagline: "High-frequency PPL × 2 with distinct A & B sessions for hypertrophy",
+    highlightBadge: "6 Days · PPL",
+    trainingDays: 6,
+    trainingDayIndices: [0, 1, 2, 3, 4, 5],
+    slots: ["push", "pull", "legsA", "pushB", "pullB", "legsB", null],
+    dayLabels: ["Push A", "Pull A", "Legs A", "Push B", "Pull B", "Legs B", "Rest"],
+  },
+  {
+    id: "ppl_ul_5",
+    name: "5-Day PPL + Upper / Lower",
+    tagline: "Push, Pull, Legs, mid-week Rest on Thursday, then Upper & Lower",
+    highlightBadge: "5 Days · Mid-week rest",
+    trainingDays: 5,
+    trainingDayIndices: [0, 1, 2, 4, 5],
+    slots: ["push", "pull", "legsA", null, "upperB", "lowerB", null],
+    dayLabels: ["Push A", "Pull A", "Legs A", "Rest", "Upper Body B", "Lower Body B", "Rest"],
+  },
+  {
+    id: "classic_5",
+    name: "5-Day Classic Muscle Split",
+    tagline: "Chest/Tri, Back/Bi, Legs, mid-week Rest Thu, Shoulders & Arms",
+    highlightBadge: "5 Days · Mid-week rest",
+    trainingDays: 5,
+    trainingDayIndices: [0, 1, 2, 4, 5],
+    slots: [
+      "chestTriceps",
+      "backBiceps",
+      "legsA",
+      null,
+      "shouldersCore",
+      "armsConditioning",
+      null,
+    ],
+    dayLabels: [
+      "Chest & Triceps",
+      "Back & Biceps",
+      "Legs A",
+      "Rest",
+      "Shoulders & Core",
+      "Arms & Conditioning",
+      "Rest",
+    ],
+  },
+  {
+    id: "upper_lower_4",
+    name: "4-Day Upper / Lower",
+    tagline: "Mon/Tue Upper & Lower, mid-week Rest Wed, Thu/Fri Upper & Lower",
+    highlightBadge: "4 Days · Mid-week rest",
+    trainingDays: 4,
+    trainingDayIndices: [0, 1, 3, 4],
+    slots: ["upperA", "lowerA", null, "upperB", "lowerB", null, null],
+    dayLabels: [
+      "Upper Body A",
+      "Lower Body A",
+      "Rest",
+      "Upper Body B",
+      "Lower Body B",
+      "Rest",
+      "Rest",
+    ],
+  },
+  {
+    id: "full_body_3",
+    name: "3-Day Full Body",
+    tagline: "Three balanced compound sessions Mon / Wed / Fri with alternate rest",
+    highlightBadge: "3 Days · Alternate rest",
+    trainingDays: 3,
+    trainingDayIndices: [0, 2, 4],
+    slots: ["fullBodyA", null, "fullBodyB", null, "fullBodyC", null, null],
+    dayLabels: ["Full Body A", "Rest", "Full Body B", "Rest", "Full Body C", "Rest", "Rest"],
+  },
+];
+
+export const EXPERIENCE_LEVEL_META: Record<
+  TrainingExperience,
+  { label: string; summary: string }
+> = {
+  beginner: {
+    label: "Beginner",
+    summary: "2 working sets on compounds · 1–2 sets accessories · 10–15 reps",
+  },
+  intermediate: {
+    label: "Intermediate",
+    summary: "3 working sets on compounds · 2 sets accessories · 8–12 reps",
+  },
+  advanced: {
+    label: "Advanced",
+    summary: "4 working sets on compounds · 3 sets accessories · 6–12 reps",
+  },
+};
+
+export function buildWorkoutProgramFromTemplate(
+  templateId: WeeklyPlanTemplateId,
+  experience: TrainingExperience,
+  objective: FitnessObjective = "recomposition"
+): WorkoutDayRoutine[] {
+  const meta =
+    WEEKLY_PLAN_TEMPLATES.find((t) => t.id === templateId) ??
+    WEEKLY_PLAN_TEMPLATES[0];
+
+  return WEEK_DAYS.map((dayMeta) => {
+    const slotKey = meta.slots[dayMeta.dayIndex];
+    const bp = slotKey ? BLUEPRINTS[slotKey] : null;
+    if (!bp) {
+      return {
+        id: createUid("wday"),
+        dayIndex: dayMeta.dayIndex,
+        shortLabel: dayMeta.shortLabel,
+        dayName: dayMeta.dayName,
+        title: "Rest",
+        focus: "Mid-week recovery, walking & mobility",
+        estimatedDuration: "Rest day",
+        isRestDay: true,
+        exercises: [],
+      };
+    }
+    return {
+      id: createUid("wday"),
+      dayIndex: dayMeta.dayIndex,
+      shortLabel: dayMeta.shortLabel,
+      dayName: dayMeta.dayName,
+      title: bp.title,
+      focus: bp.focus,
+      estimatedDuration: bp.estimatedDuration,
+      isRestDay: false,
+      exercises: materializeExercises(bp.exercises, objective, experience),
+    };
+  });
+}
+
+export function detectActivePlanTemplateId(
+  workoutProgram: WorkoutDayRoutine[]
+): WeeklyPlanTemplateId | null {
+  if (workoutProgram.length !== 7) return null;
+  const byIdx = new Map(workoutProgram.map((d) => [d.dayIndex, d]));
+  const norm = (s: string) =>
+    s
+      .trim()
+      .toLowerCase()
+      .replace(/\band\b/g, "&")
+      .replace(/\s+/g, " ");
+
+  for (const tpl of WEEKLY_PLAN_TEMPLATES) {
+    const matches = WEEK_DAYS.every((meta) => {
+      const day = byIdx.get(meta.dayIndex);
+      if (!day) return false;
+      const expectedTitle = norm(tpl.dayLabels[meta.dayIndex]);
+      const actualTitle = norm(day.title);
+      if (expectedTitle === "rest") {
+        return day.isRestDay || actualTitle === "rest";
+      }
+      return actualTitle === expectedTitle && !day.isRestDay;
+    });
+    if (matches) return tpl.id;
+  }
+  return null;
+}
 
 function selectSplitBlueprints(
   dayCount: number,
@@ -238,39 +577,20 @@ function selectSplitBlueprints(
   }
   if (dayCount === 5) {
     return [
-      BLUEPRINTS.upperA,
-      BLUEPRINTS.lowerA,
-      BLUEPRINTS.cardioCore,
-      BLUEPRINTS.upperB,
-      BLUEPRINTS.lowerB,
-    ];
-  }
-  if (dayCount === 6) {
-    return [
       BLUEPRINTS.push,
       BLUEPRINTS.pull,
-      BLUEPRINTS.lowerA,
+      BLUEPRINTS.legsA,
       BLUEPRINTS.upperB,
       BLUEPRINTS.lowerB,
-      BLUEPRINTS.cardioCore,
     ];
   }
   return [
     BLUEPRINTS.push,
     BLUEPRINTS.pull,
-    BLUEPRINTS.lowerA,
-    BLUEPRINTS.cardioCore,
-    BLUEPRINTS.upperB,
-    BLUEPRINTS.lowerB,
-    {
-      title: "Active Recovery",
-      focus: "Gentle walk & mobility",
-      estimatedDuration: "30 min",
-      exercises: [
-        { exerciseId: "gentle-walk", name: "Gentle walk", reps: "20–30 min", restSeconds: 60 },
-        { exerciseId: "light-stretching", name: "Light stretching", reps: "10 min", restSeconds: 60 },
-      ],
-    },
+    BLUEPRINTS.legsA,
+    BLUEPRINTS.pushB,
+    BLUEPRINTS.pullB,
+    BLUEPRINTS.legsB,
   ];
 }
 
@@ -292,11 +612,16 @@ export function buildPersonalizedWorkoutProgram({
   availableDays,
   objective,
   experience,
+  templateId,
 }: {
   availableDays: number[];
   objective: FitnessObjective;
   experience: TrainingExperience;
+  templateId?: WeeklyPlanTemplateId | "auto";
 }): WorkoutDayRoutine[] {
+  if (templateId && templateId !== "auto") {
+    return buildWorkoutProgramFromTemplate(templateId, experience, objective);
+  }
   const uniqueDays = [...new Set(availableDays)]
     .filter((d) => d >= 0 && d <= 6)
     .sort((a, b) => a - b);

@@ -20,6 +20,8 @@ import { isOwnerEmail } from "@/lib/owner";
 import {
   buildPersonalizedMealPlan,
   buildPersonalizedWorkoutProgram,
+  WEEKLY_PLAN_TEMPLATES,
+  type WeeklyPlanTemplateId,
 } from "@/lib/plan-builder";
 import { calculateSleepDurationHours } from "@/lib/sleep";
 import type {
@@ -110,6 +112,9 @@ function OnboardingWizard() {
   const [availableDays, setAvailableDays] = useState<number[]>(
     dataset.goals.availableDays
   );
+  const [splitTemplateId, setSplitTemplateId] = useState<
+    WeeklyPlanTemplateId | "auto"
+  >("auto");
   const [workoutTime, setWorkoutTime] = useState(
     dataset.preferences.preferredWorkoutTime
   );
@@ -188,9 +193,20 @@ function OnboardingWizard() {
   }, [mealScheduleType]);
 
   const toggleDay = (idx: number) => {
+    setSplitTemplateId("auto");
     setAvailableDays((prev) =>
       prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort()
     );
+  };
+
+  const handleTemplateSelect = (value: WeeklyPlanTemplateId | "auto") => {
+    setSplitTemplateId(value);
+    if (value !== "auto") {
+      const tpl = WEEKLY_PLAN_TEMPLATES.find((t) => t.id === value);
+      if (tpl) {
+        setAvailableDays([...tpl.trainingDayIndices]);
+      }
+    }
   };
 
   const handleLoadV4Defaults = () => {
@@ -206,6 +222,7 @@ function OnboardingWizard() {
       availableDays: resolvedDays,
       objective,
       experience,
+      templateId: splitTemplateId,
     });
 
     const personalizedSlots = buildPersonalizedMealPlan({
@@ -479,6 +496,31 @@ function OnboardingWizard() {
                   <option value="very_active">Very active</option>
                 </Select>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--fp-muted)] mb-1.5">
+                Weekly plan template
+              </label>
+              <Select
+                aria-label="Choose weekly plan template"
+                value={splitTemplateId}
+                onChange={(e) =>
+                  handleTemplateSelect(
+                    e.target.value as WeeklyPlanTemplateId | "auto"
+                  )
+                }
+              >
+                <option value="auto">
+                  Auto-match selected days ({Math.max(1, availableDays.length)}{" "}
+                  days/week)
+                </option>
+                {WEEKLY_PLAN_TEMPLATES.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name} — {tpl.highlightBadge}
+                  </option>
+                ))}
+              </Select>
             </div>
 
             <div>
